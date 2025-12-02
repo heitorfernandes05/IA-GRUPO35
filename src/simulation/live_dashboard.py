@@ -1,12 +1,3 @@
-"""
-Braga Taxi Fleet – Smooth Simulation (No-Flicker Version)
---------------------------------------------------------------
-- Static map layers rendered once
-- Only the fleet layer updates dynamically
-- No Streamlit rerun inside the animation loop
-- Smooth animation with Deck.gl GPU incremental updates
-"""
-
 from __future__ import annotations
 import json
 import random
@@ -14,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
 
+import base64
 import streamlit as st
 from streamlit.components.v1 import html
 
@@ -62,7 +54,6 @@ def load_graph(graph_path: str):
             **n,
             "lat": float(n["lat"]),
             "lon": float(n["lon"]),
-            # pode já vir com "region" do city2graph
             "region": n.get("region", n.get("properties", {}).get("region", "Desconhecido")),
         }
         for n in data.get("nodes", [])
@@ -88,12 +79,18 @@ def load_graph(graph_path: str):
 
             edges.append({"path": geom})
 
-    # Compute geographic center
     lats = [n["lat"] for n in nodes.values()]
     lons = [n["lon"] for n in nodes.values()]
     center = (sum(lons) / len(lons), sum(lats) / len(lats))
 
     return nodes, edges, adjacency, center
+
+
+def encode_icon(path: str) -> str:
+    """Return a base64 data URL for the PNG icon."""
+    with open(path, "rb") as f:
+        data = f.read()
+    return "data:image/png;base64," + base64.b64encode(data).decode("ascii")
 
 
 def load_fleet(path: Optional[str]):
@@ -114,7 +111,8 @@ def load_fleet(path: Optional[str]):
 # =========================================================
 # VEHICLE MOVEMENT
 # =========================================================
-def choose_next(current: str, previous: Optional[str], adjacency: Dict[str, List[str]], rng: random.Random):
+def choose_next(current: str, previous: Optional[str],
+                adjacency: Dict[str, List[str]], rng: random.Random):
     neighbors = adjacency.get(current, [])
     if not neighbors:
         return None
@@ -165,7 +163,6 @@ def create_vehicle(
 # STREAMLIT APPLICATION
 # =========================================================
 def main() -> None:
-
     st.set_page_config(layout="wide", page_icon="🚖", page_title="TaxiGreen BRAGA")
     st.title("🚕 TaxiGreen BRAGA")
 
@@ -181,14 +178,11 @@ def main() -> None:
     # Load graph
     nodes, edges, adjacency, center = load_graph(str(graph_path))
 
-    # =====================================================
     # Initialise vehicles once
-    # =====================================================
     if "vehicles" not in st.session_state:
         rng = random.Random(42)
         vehicles: List[VehicleState] = []
 
-        # Fleet file
         for vdata in load_fleet(str(fleet_path) if fleet_path else None):
             vid = str(vdata.get("vehicle_id"))
             start = str(vdata.get("location_id"))
@@ -202,14 +196,9 @@ def main() -> None:
         st.session_state.rng = rng
 
     vehicles: List[VehicleState] = st.session_state.vehicles
-    rng: random.Random = st.session_state.rng
+    rng: random.Random = st.session_state.rng  # noqa: F841
 
-    # =====================================================
-    # Icon atlas (para táxis)
-    # =====================================================
-    # =====================================================
-    # Preparação dos dados para o componente deck.gl
-    # =====================================================
+    # Colours by region
     region_palette = [
         [231, 76, 60],
         [46, 204, 113],
@@ -222,7 +211,8 @@ def main() -> None:
     ]
 
     regions = sorted({n.get("region", "Desconhecido") for n in nodes.values()})
-    region_to_color = {reg: region_palette[i % len(region_palette)] for i, reg in enumerate(regions)}
+    region_to_color = {reg: region_palette[i % len(region_palette)]
+                       for i, reg in enumerate(regions)}
 
     node_payload = [
         {
@@ -230,13 +220,13 @@ def main() -> None:
             "lon": data["lon"],
             "lat": data["lat"],
             "region": data.get("region", "Desconhecido"),
-            "color": region_to_color.get(data.get("region", "Desconhecido"), [200, 200, 200]),
+            "color": region_to_color.get(data.get("region", "Desconhecido"),
+                                         [200, 200, 200]),
         }
         for nid, data in nodes.items()
     ]
 
     edge_payload = edges
-
     adjacency_payload = adjacency
 
     vehicle_payload = [
@@ -255,6 +245,7 @@ def main() -> None:
         for v in vehicles
     ]
 
+    # Local icons encoded as base64 + payload for the HTML
     html_payload = {
         "nodes": node_payload,
         "edges": edge_payload,
@@ -262,10 +253,17 @@ def main() -> None:
         "vehicles": vehicle_payload,
         "center": {"lon": center[0], "lat": center[1]},
         "running": running,
-        "speed": speed_mult
+        "speed": speed_mult,
+        "images": {
+            "electric": encode_icon("src/simulation/images/electric_car.png"),
+            "combustion": encode_icon("src/simulation/images/combustion_car.png"),
+        },
     }
 
-    payload_json = json.dumps(html_payload)
+    # Encode entire payload safely as base64 so it cannot break <script>
+    payload_str = json.dumps(html_payload)
+    payload_b64 = base64.b64encode(payload_str.encode("utf-8")).decode("ascii")
+
     html_template = """
 <!DOCTYPE html>
 <html>
@@ -280,17 +278,20 @@ def main() -> None:
 <body>
   <div id="deck-container"></div>
   <script>
-    const payload = %s;
+    // Decode payload from base64-encoded JSON
+    const payload = JSON.parse(atob('%(payload_b64)s'));
+
     const nodes = payload.nodes;
     const edges = payload.edges;
     const adjacency = payload.adjacency;
     const viewCenter = payload.center;
+    const images = payload.images || {};
     let fleet = payload.vehicles;
     let running = Boolean(payload.running);
     let speedMult = Number(payload.speed) || 1.0;
 
     const nodeLookup = {};
-    nodes.forEach(n => { nodeLookup[n.id] = n; });
+    nodes.forEach(function(n) { nodeLookup[n.id] = n; });
 
     const deckgl = new deck.DeckGL({
       container: 'deck-container',
@@ -307,7 +308,7 @@ def main() -> None:
         if (info.layer && info.layer.id === 'nodes') {
           return { html: `<b>ID:</b> ${info.object.id}<br><b>Freguesia:</b> ${info.object.region}` };
         }
-        if (info.layer && info.layer.id === 'fleet') {
+        if (info.layer && info.layer.id && info.layer.id.startsWith('fleet')) {
           return { html: `<b>Táxi:</b> ${info.object.id}<br><b>Tipo:</b> ${info.object.type}` };
         }
         return null;
@@ -332,27 +333,45 @@ def main() -> None:
       pickable: true
     });
 
-    let fleetLayer = new deck.IconLayer({
-      id: 'fleet',
-      data: fleet,
-      getPosition: d => [d.lon, d.lat],
-      getIcon: () => 'marker',
-      getColor: d => d.color || [255, 255, 255],
-      sizeUnits: 'pixels',
-      getSize: 26,
-      sizeScale: 1,
-      sizeMinPixels: 22,
-      sizeMaxPixels: 32,
-      pickable: true,
-      iconAtlas: 'https://raw.githubusercontent.com/visgl/deck.gl-data/master/website/icon-atlas.png',
-      iconMapping: {
-        marker: { x: 0, y: 0, width: 128, height: 128, mask: true, anchorY: 128 }
-      }
-    }); 
+    // ---- "Custom" Taxi layer: IconLayer + TextLayer together ----
+    function createTaxiLayers(data, images) {
+      const iconLayer = new deck.IconLayer({
+        id: 'fleet-icons',
+        data: data,
+        getPosition: d => [d.lon, d.lat],
+        // per-datum icon using data URL (see IconLayer getIcon with url) :contentReference[oaicite:1]{index=1}
+        getIcon: d => ({
+          url: d.type === "elétrico" ? images.electric : images.combustion,
+          width: 700,
+          height: 848,
+          anchorY: 848
+        }),
+        sizeUnits: 'pixels',
+        getSize: 32,
+        pickable: true
+      });
 
-    deckgl.setProps({ layers: [edgesLayer, nodesLayer, fleetLayer] });
+      const labelLayer = new deck.TextLayer({
+        id: 'fleet-labels',
+        data: data,
+        getPosition: d => [d.lon, d.lat],
+        getText: d => d.id,
+        getSize: 12,
+        getColor: [255, 255, 255],
+        getTextAnchor: 'middle',
+        getAlignmentBaseline: 'bottom'
+      });
 
-    function chooseNext(current, previous) {{
+      return [iconLayer, labelLayer];
+    }
+
+    let taxiLayers = createTaxiLayers(fleet, images);
+
+    deckgl.setProps({
+      layers: [edgesLayer, nodesLayer].concat(taxiLayers)
+    });
+
+    function chooseNext(current, previous) {
       const neighbors = adjacency[current] || [];
       if (!neighbors.length) return null;
       const filtered = neighbors.filter(n => n !== previous);
@@ -361,47 +380,45 @@ def main() -> None:
       return choices[idx];
     }
 
-    function advanceVehicle(vehicle, dt) {{
-      if (!vehicle.target || !nodeLookup[vehicle.target]) {{
+    function advanceVehicle(vehicle, dt) {
+      if (!vehicle.target || !nodeLookup[vehicle.target]) {
         vehicle.target = chooseNext(vehicle.current, vehicle.previous);
         vehicle.progress = 0;
-      }}
+      }
       vehicle.progress += vehicle.speed * speedMult * dt;
-      while (vehicle.target && vehicle.progress >= 1) {{
+      while (vehicle.target && vehicle.progress >= 1) {
         vehicle.previous = vehicle.current;
         vehicle.current = vehicle.target;
         vehicle.progress -= 1;
         vehicle.target = chooseNext(vehicle.current, vehicle.previous);
-      }}
+      }
       const start = nodeLookup[vehicle.current];
       if (!start) return;
-      if (vehicle.target && nodeLookup[vehicle.target]) {{
+      if (vehicle.target && nodeLookup[vehicle.target]) {
         const end = nodeLookup[vehicle.target];
         const t = Math.max(0, Math.min(1, vehicle.progress));
         vehicle.lon = start.lon + (end.lon - start.lon) * t;
         vehicle.lat = start.lat + (end.lat - start.lat) * t;
-      }} else {{
+      } else {
         vehicle.lon = start.lon;
         vehicle.lat = start.lat;
-      }}
+      }
     }
 
-    function updateFleetLayer() {
-      const fresh = fleet.map(v => ({ ...v }));
-      fleetLayer = fleetLayer.clone({ data: fresh });
-      deckgl.setProps({ layers: [edgesLayer, nodesLayer, fleetLayer] });
+    function updateTaxiLayers() {
+      const fresh = fleet.map(v => Object.assign({}, v));
+      taxiLayers = createTaxiLayers(fresh, images);
+      deckgl.setProps({
+        layers: [edgesLayer, nodesLayer].concat(taxiLayers)
+      });
     }
 
     function step(dt) {
       if (!running) return;
       fleet.forEach(v => advanceVehicle(v, dt));
-      updateFleetLayer();
+      updateTaxiLayers();
     }
 
-    // Render inicial
-    updateFleetLayer();
-
-    // Loop de animação no browser (sem guardar histórico)
     let lastTs = performance.now();
     function animate(ts) {
       const dt = (ts - lastTs) / 1000;
@@ -415,8 +432,7 @@ def main() -> None:
   </script>
 </body>
 </html>
-""" % payload_json
-    html_template = html_template.replace("{{", "{").replace("}}", "}")
+""" % {"payload_b64": payload_b64}
 
     html(html_template, height=900, scrolling=False)
 
