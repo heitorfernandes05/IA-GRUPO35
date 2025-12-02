@@ -1,0 +1,182 @@
+[
+  {
+    "vehicle_id": "TX-00",
+    "vehicle_type": "elétrico",
+    "capacity": 4,
+    "autonomy_max": 200.0,
+    "autonomy_current": 120.0,
+    "cost_per_km": 0.15,
+    "location_id": "26267410"
+  },
+  {
+    "vehicle_id": "TX-01",
+    "vehicle_type": "combustão",
+    "capacity": 4,
+    "autonomy_max": 500.0,
+    "autonomy_current": 300.0,
+    "cost_per_km": 0.3,
+    "location_id": "26267417"
+  },
+  {
+    "vehicle_id": "TX-02",
+    "vehicle_type": "elétrico",
+    "capacity": 4,
+    "autonomy_max": 200.0,
+    "autonomy_current": 120.0,
+    "cost_per_km": 0.15,
+    "location_id": "26270227"
+  },
+  {
+    "vehicle_id": "TX-03",
+    "vehicle_type": "combustão",
+    "capacity": 4,
+    "autonomy_max": 500.0,
+    "autonomy_current": 300.0,
+    "cost_per_km": 0.3,
+    "location_id": "208911309"
+  },
+  {
+    "vehicle_id": "TX-04",
+    "vehicle_type": "elétrico",
+    "capacity": 4,
+    "autonomy_max": 200.0,
+    "autonomy_current": 120.0,
+    "cost_per_km": 0.15,
+    "location_id": "208928901"
+  },
+  {
+    "vehicle_id": "TX-05",
+    "vehicle_type": "combustão",
+    "capacity": 4,
+    "autonomy_max": 500.0,
+    "autonomy_current": 300.0,
+    "cost_per_km": 0.3,
+    "location_id": "208949056"
+  },
+  {
+    "vehicle_id": "TX-06",
+    "vehicle_type": "elétrico",
+    "capacity": 4,
+    "autonomy_max": 200.0,
+    "autonomy_current": 120.0,
+    "cost_per_km": 0.15,
+    "location_id": "208954749"
+  },
+  {
+    "vehicle_id": "TX-07",
+    "vehicle_type": "combustão",
+    "capacity": 4,
+    "autonomy_max": 500.0,
+    "autonomy_current": 300.0,
+    "cost_per_km": 0.3,
+    "location_id": "208954767"
+  },
+  {
+    "vehicle_id": "TX-08",
+    "vehicle_type": "elétrico",
+    "capacity": 4,
+    "autonomy_max": 200.0,
+    "autonomy_current": 120.0,
+    "cost_per_km": 0.15,
+    "location_id": "210581695"
+  },
+  {
+    "vehicle_id": "TX-09",
+    "vehicle_type": "combustão",
+    "capacity": 4,
+    "autonomy_max": 500.0,
+    "autonomy_current": 300.0,
+    "cost_per_km": 0.3,
+    "location_id": "210606620"
+  },
+  {
+    "vehicle_id": "TX-10",
+    "vehicle_type": "elétrico",
+    "capacity": 4,
+    "autonomy_max": 200.0,
+    "autonomy_current": 120.0,
+    "cost_per_km": 0.15,
+    "location_id": "210610909"
+  },
+  {
+    "vehicle_id": "TX-11",
+    "vehicle_type": "combustão",
+    "capacity": 4,
+    "autonomy_max": 500.0,
+    "autonomy_current": 300.0,
+    "cost_per_km": 0.3,
+    "location_id": "210955631"
+  },
+  {
+    "vehicle_id": "TX-12",
+    "vehicle_type": "elétrico",
+    "capacity": 4,
+    "autonomy_max": 200.0,
+    "autonomy_current": 120.0,
+    "cost_per_km": 0.15,
+    "location_id": "211283266"
+  },
+  {
+    "vehicle_id": "TX-13",
+    "vehicle_type": "combustão",
+    "capacity": 4,
+    "autonomy_max": 500.0,
+    "autonomy_current": 300.0,
+    "cost_per_km": 0.3,
+    "location_id": "211283279"
+  },
+  {
+    "vehicle_id": "TX-14",
+    "vehicle_type": "elétrico",
+    "capacity": 4,
+    "autonomy_max": 200.0,
+    "autonomy_current": 120.0,
+    "cost_per_km": 0.15,
+    "location_id": "211308046"
+  },
+  {
+    "vehicle_id": "TX-15",
+    "vehicle_type": "combustão",
+    "capacity": 4,
+    "autonomy_max": 500.0,
+    "autonomy_current": 300.0,
+    "cost_per_km": 0.3,
+    "location_id": "211308057"
+  },
+  {
+    "vehicle_id": "TX-16",
+    "vehicle_type": "elétrico",
+    "capacity": 4,
+    "autonomy_max": 200.0,
+    "autonomy_current": 120.0,
+    "cost_per_km": 0.15,
+    "location_id": "211311471"
+  },
+  {
+    "vehicle_id": "TX-17",
+    "vehicle_type": "combustão",
+    "capacity": 4,
+    "autonomy_max": 500.0,
+    "autonomy_current": 300.0,
+    "cost_per_km": 0.3,
+    "location_id": "211327585"
+  },
+  {
+    "vehicle_id": "TX-18",
+    "vehicle_type": "elétrico",
+    "capacity": 4,
+    "autonomy_max": 200.0,
+    "autonomy_current": 120.0,
+    "cost_per_km": 0.15,
+    "location_id": "211328743"
+  },
+  {
+    "vehicle_id": "TX-19",
+    "vehicle_type": "combustão",
+    "capacity": 4,
+    "autonomy_max": 500.0,
+    "autonomy_current": 300.0,
+    "cost_per_km": 0.3,
+    "location_id": "211334527"
+  }
+]
