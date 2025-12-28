@@ -1,7 +1,7 @@
 from __future__ import annotations
 import json
 import random
-from dataclasses import dataclass
+import sys
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -9,42 +9,51 @@ import base64
 import streamlit as st
 from streamlit.components.v1 import html
 
+ROOT_DIR = Path(__file__).resolve().parents[2]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 
-# =========================================================
-# VEHICLE MODEL
-# =========================================================
-@dataclass
-class VehicleState:
-    vehicle_id: str
-    vehicle_type: str
-    current: str
-    target: Optional[str]
-    previous: Optional[str]
-    progress: float
-    speed: float
-    color: List[int]
-    lon: float
-    lat: float
-
-
-TYPE_COLORS = {
-    "elétrico": [46, 204, 113],       # green
-    "combustão": [231, 76, 60]        # red
-}
-
-RANDOM_COLORS = [
-    [241, 196, 15],  # yellow
-    [230, 126, 34],  # orange
-    [155, 89, 182],  # purple
-    [52, 152, 219],  # blue
-    [52, 73, 94],    # dark gray
-    [26, 188, 156],  # teal
-]
+from src.simulation.fleet.animate_fleet import (
+    VehicleState,
+    create_vehicle,
+    load_fleet,
+)
+from src.simulation.request_generator import (
+    _build_request_candidates,
+    _start_state_server,
+    write_request_candidates,
+)
 
 
 # =========================================================
 # GRAPH LOADING
 # =========================================================
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    from math import asin, cos, radians, sin, sqrt
+
+    r = 6371.0
+    d_lat = radians(lat2 - lat1)
+    d_lon = radians(lon2 - lon1)
+    a = sin(d_lat / 2) ** 2 + cos(radians(lat1)) * cos(radians(lat2)) * sin(d_lon / 2) ** 2
+    return 2 * r * asin(sqrt(a))
+
+
+_SPEED_BY_HIGHWAY = {
+    "motorway": 90,
+    "motorway_link": 70,
+    "trunk": 80,
+    "trunk_link": 60,
+    "primary": 70,
+    "primary_link": 60,
+    "secondary": 60,
+    "secondary_link": 50,
+    "tertiary": 50,
+    "tertiary_link": 40,
+    "residential": 30,
+    "service": 20,
+}
+
+
 @st.cache_data
 def load_graph(graph_path: str):
     data = json.loads(Path(graph_path).read_text())
@@ -60,15 +69,17 @@ def load_graph(graph_path: str):
     }
 
     edges = []
-    adjacency: Dict[str, List[str]] = {nid: [] for nid in nodes}
+    adjacency_directed: Dict[str, List[str]] = {nid: [] for nid in nodes}
+    adjacency_undirected: Dict[str, List[str]] = {nid: [] for nid in nodes}
 
     for e in data.get("edges", []):
         src = str(e["source"])
         tgt = str(e["target"])
 
         if src in nodes and tgt in nodes:
-            adjacency[src].append(tgt)
-            adjacency[tgt].append(src)
+            adjacency_directed[src].append(tgt)
+            adjacency_undirected[src].append(tgt)
+            adjacency_undirected[tgt].append(src)
 
             geom = e.get("geometry")
             if not geom:
@@ -77,13 +88,36 @@ def load_graph(graph_path: str):
                     [nodes[tgt]["lon"], nodes[tgt]["lat"]],
                 ]
 
-            edges.append({"path": geom})
+            length_km = e.get("length_km")
+            if length_km is None and e.get("length") is not None:
+                length_km = float(e["length"]) / 1000.0
+            if length_km is None:
+                length_km = _haversine_km(
+                    nodes[src]["lat"],
+                    nodes[src]["lon"],
+                    nodes[tgt]["lat"],
+                    nodes[tgt]["lon"],
+                )
+
+            speed_kph = e.get("speed_kph")
+            if speed_kph is None:
+                speed_kph = _SPEED_BY_HIGHWAY.get(e.get("highway"), 40)
+
+            edges.append(
+                {
+                    "path": geom,
+                    "source": src,
+                    "target": tgt,
+                    "length_km": length_km,
+                    "speed_kph": speed_kph,
+                }
+            )
 
     lats = [n["lat"] for n in nodes.values()]
     lons = [n["lon"] for n in nodes.values()]
     center = (sum(lons) / len(lons), sum(lats) / len(lats))
 
-    return nodes, edges, adjacency, center
+    return nodes, edges, adjacency_directed, adjacency_undirected, center
 
 
 def encode_icon(path: str) -> str:
@@ -93,90 +127,50 @@ def encode_icon(path: str) -> str:
     return "data:image/png;base64," + base64.b64encode(data).decode("ascii")
 
 
-def load_fleet(path: Optional[str]):
-    if not path:
-        return []
-    p = Path(path)
-    if not p.exists():
-        return []
-    data = json.loads(p.read_text())
-
-    if isinstance(data, dict) and "vehicles" in data:
-        return data["vehicles"]
-    if isinstance(data, list):
-        return data
-    return []
-
-
-# =========================================================
-# VEHICLE MOVEMENT
-# =========================================================
-def choose_next(current: str, previous: Optional[str],
-                adjacency: Dict[str, List[str]], rng: random.Random):
-    neighbors = adjacency.get(current, [])
-    if not neighbors:
-        return None
-    options = [n for n in neighbors if n != previous] or neighbors
-    return rng.choice(options)
-
-
-def create_vehicle(
-    vid: str,
-    start: str,
-    vtype: str,
-    color: List[int],
-    adjacency: Dict[str, List[str]],
-    nodes: Dict[str, dict],
-    rng: random.Random,
-) -> VehicleState:
-    if start not in nodes:
-        start = rng.choice(list(nodes.keys()))
-
-    target = choose_next(start, None, adjacency, rng)
-
-    progress = rng.uniform(0.0, 0.4)
-    speed = rng.uniform(0.2, 0.6)
-
-    base = nodes[start]
-    lon, lat = base["lon"], base["lat"]
-
-    if target in nodes:
-        dst = nodes[target]
-        lon += (dst["lon"] - lon) * progress
-        lat += (dst["lat"] - lat) * progress
-
-    return VehicleState(
-        vehicle_id=vid,
-        vehicle_type=vtype,
-        current=start,
-        target=target,
-        previous=None,
-        progress=progress,
-        speed=speed,
-        color=color,
-        lon=lon,
-        lat=lat,
-    )
-
-
 # =========================================================
 # STREAMLIT APPLICATION
 # =========================================================
 def main() -> None:
-    st.set_page_config(layout="wide", page_icon="🚖", page_title="TaxiGreen BRAGA")
-    st.title("🚕 TaxiGreen BRAGA")
+    st.set_page_config(layout="wide", page_icon="🚖", page_title="TaxiGreen Braga")
+    st.title("🚕 TaxiGreen Braga")
 
     # Sidebar
     graph_path_str = st.sidebar.text_input("Graph JSON", "data/filtered_graph.json")
     fleet_path_str = st.sidebar.text_input("Fleet JSON", "data/fleet_demo.json")
-    speed_mult = st.sidebar.slider("Speed multiplier", 0.1, 3.0, 1.0)
-    running = st.sidebar.checkbox("Animate", True)
+    speed_mult = st.sidebar.slider("Multiplicador de velocidade", 0.1, 3.0, 1.0)
+    running = st.sidebar.checkbox("Animar", True)
+    st.sidebar.markdown("### Pedidos")
+    min_interval = st.sidebar.slider("Intervalo mínimo (s)", 1, 60, 10)
+    max_interval = st.sidebar.slider("Intervalo máximo (s)", 5, 60, 30)
+    expiry_seconds = st.sidebar.slider("Expiração (s)", 30, 900, 300)
+    max_active = st.sidebar.slider("Máx. pedidos ativos", 2, 200, 40)
+    st.sidebar.markdown("### Legenda")
+    legend_items = [
+        ("Táxi elétrico (livre)", "src/simulation/images/electric_car.png"),
+        ("Táxi elétrico (ocupado)", "src/simulation/images/electric_car_full.png"),
+        ("Táxi combustão (livre)", "src/simulation/images/combustion_car.png"),
+        ("Táxi combustão (ocupado)", "src/simulation/images/combustion_car_full.png"),
+        ("Ponto de recolha", "src/simulation/images/pick-up_inactive.png"),
+        ("Pedido ativo (pick-up)", "src/simulation/images/pick-up_active.png"),
+        ("Pedido ativo (drop-off)", "src/simulation/images/drop-off_active.png"),
+    ]
+    legend_icons = {path: encode_icon(path) for _, path in legend_items}
+    for label, path in legend_items:
+        st.sidebar.markdown(
+            (
+                "<div style=\"display:flex;align-items:center;gap:8px;margin:6px 0;\">"
+                f"<img src=\"{legend_icons[path]}\" style=\"height:24px;width:auto;\"/>"
+                f"<span>{label}</span>"
+                "</div>"
+            ),
+            unsafe_allow_html=True,
+        )
 
     graph_path = Path(graph_path_str).expanduser()
     fleet_path = Path(fleet_path_str).expanduser() if fleet_path_str.strip() else None
 
     # Load graph
-    nodes, edges, adjacency, center = load_graph(str(graph_path))
+    nodes, edges, adjacency, adjacency_undirected, center = load_graph(str(graph_path))
 
     # Initialise vehicles once
     if "vehicles" not in st.session_state:
@@ -187,9 +181,8 @@ def main() -> None:
             vid = str(vdata.get("vehicle_id"))
             start = str(vdata.get("location_id"))
             vtype = vdata.get("vehicle_type", "unknown")
-            color = TYPE_COLORS.get(vtype, rng.choice(RANDOM_COLORS))
             vehicles.append(
-                create_vehicle(vid, start, vtype, color, adjacency, nodes, rng)
+                create_vehicle(vid, start, vtype, adjacency, nodes, rng)
             )
 
         st.session_state.vehicles = vehicles
@@ -200,14 +193,18 @@ def main() -> None:
 
     # Colours by region
     region_palette = [
-        [231, 76, 60],
-        [46, 204, 113],
-        [52, 152, 219],
-        [155, 89, 182],
-        [241, 196, 15],
-        [230, 126, 34],
-        [26, 188, 156],
-        [52, 73, 94],
+      [166, 206, 227],  # light blue
+      [31, 120, 180],   # blue
+      [178, 223, 138],  # light green
+      [51, 160, 44],    # green
+      [251, 154, 153],  # pinkish
+      [227, 26, 28],    # red
+      [253, 191, 111],  # light orange
+      [255, 127, 0],    # orange
+      [202, 178, 214],  # lavender
+      [106, 61, 154],   # purple
+      [255, 255, 153],  # pale yellow
+      [177, 89, 40],    # brown/orange
     ]
 
     regions = sorted({n.get("region", "Desconhecido") for n in nodes.values()})
@@ -233,17 +230,35 @@ def main() -> None:
         {
             "id": v.vehicle_id,
             "type": v.vehicle_type,
+            "occupied": False,
+            "request_id": None,
             "current": v.current,
             "target": v.target,
             "previous": v.previous,
             "progress": v.progress,
             "speed": v.speed,
-            "color": v.color,
             "lon": v.lon,
             "lat": v.lat,
         }
         for v in vehicles
     ]
+
+    candidates = _build_request_candidates(nodes, adjacency_undirected, rng)
+    candidate_payload = [
+        {"id": node_id, "region": meta["region"], "zone": meta["zone"]}
+        for node_id, meta in candidates.items()
+    ]
+
+    if "request_candidates_written" not in st.session_state:
+        write_request_candidates("data/request_candidates.json", candidates, nodes)
+        st.session_state.request_candidates_written = True
+
+    requests_port = _start_state_server("data/requests_state.json", "/requests", 8766)
+    fleet_port = _start_state_server("data/fleet_state.json", "/fleet", 8776)
+
+    if min_interval > max_interval:
+        min_interval, max_interval = max_interval, min_interval
+    max_interval = min(max_interval, 60)
 
     # Local icons encoded as base64 + payload for the HTML
     html_payload = {
@@ -254,15 +269,33 @@ def main() -> None:
         "center": {"lon": center[0], "lat": center[1]},
         "running": running,
         "speed": speed_mult,
+        "request_candidates": candidate_payload,
+        "fleet_port": fleet_port,
+        "requests_port": requests_port,
+        "requests_cfg": {
+            "min_interval": float(min_interval),
+            "max_interval": float(max_interval),
+            "expiry_seconds": float(expiry_seconds),
+            "max_active": int(max_active),
+        },
         "images": {
             "electric": encode_icon("src/simulation/images/electric_car.png"),
             "combustion": encode_icon("src/simulation/images/combustion_car.png"),
+            "electric_full": encode_icon("src/simulation/images/electric_car_full.png"),
+            "combustion_full": encode_icon("src/simulation/images/combustion_car_full.png"),
+            "pickup_active": encode_icon("src/simulation/images/pick-up_active.png"),
+            "pickup_inactive": encode_icon("src/simulation/images/pick-up_inactive.png"),
+            "dropoff_active": encode_icon("src/simulation/images/drop-off_active.png"),
         },
     }
 
     # Encode entire payload safely as base64 so it cannot break <script>
     payload_str = json.dumps(html_payload)
     payload_b64 = base64.b64encode(payload_str.encode("utf-8")).decode("ascii")
+
+    js_template = Path("src/simulation/assets/live_dashboard.js").read_text(encoding="utf-8")
+    js = js_template.replace("__PAYLOAD_B64__", json.dumps(payload_b64))
+    js_b64 = base64.b64encode(js.encode("utf-8")).decode("ascii")
 
     html_template = """
 <!DOCTYPE html>
@@ -277,162 +310,11 @@ def main() -> None:
 </head>
 <body>
   <div id="deck-container"></div>
-  <script>
-    // Decode payload from base64-encoded JSON
-    const payload = JSON.parse(atob('%(payload_b64)s'));
-
-    const nodes = payload.nodes;
-    const edges = payload.edges;
-    const adjacency = payload.adjacency;
-    const viewCenter = payload.center;
-    const images = payload.images || {};
-    let fleet = payload.vehicles;
-    let running = Boolean(payload.running);
-    let speedMult = Number(payload.speed) || 1.0;
-
-    const nodeLookup = {};
-    nodes.forEach(function(n) { nodeLookup[n.id] = n; });
-
-    const deckgl = new deck.DeckGL({
-      container: 'deck-container',
-      initialViewState: {
-        longitude: viewCenter.lon,
-        latitude: viewCenter.lat,
-        zoom: 13.5,
-        pitch: 0,
-        bearing: 0
-      },
-      controller: true,
-      getTooltip: info => {
-        if (!info.object) return null;
-        if (info.layer && info.layer.id === 'nodes') {
-          return { html: `<b>ID:</b> ${info.object.id}<br><b>Freguesia:</b> ${info.object.region}` };
-        }
-        if (info.layer && info.layer.id && info.layer.id.startsWith('fleet')) {
-          return { html: `<b>Táxi:</b> ${info.object.id}<br><b>Tipo:</b> ${info.object.type}` };
-        }
-        return null;
-      }
-    });
-
-    const edgesLayer = new deck.PathLayer({
-      id: 'edges',
-      data: edges,
-      getPath: d => d.path,
-      getColor: [120, 152, 200],
-      widthMinPixels: 2
-    });
-
-    const nodesLayer = new deck.ScatterplotLayer({
-      id: 'nodes',
-      data: nodes,
-      getPosition: d => [d.lon, d.lat],
-      getFillColor: d => d.color,
-      getRadius: 3,
-      radiusMinPixels: 2,
-      pickable: true
-    });
-
-    // ---- "Custom" Taxi layer: IconLayer + TextLayer together ----
-    function createTaxiLayers(data, images) {
-      const iconLayer = new deck.IconLayer({
-        id: 'fleet-icons',
-        data: data,
-        getPosition: d => [d.lon, d.lat],
-        // per-datum icon using data URL (see IconLayer getIcon with url) :contentReference[oaicite:1]{index=1}
-        getIcon: d => ({
-          url: d.type === "elétrico" ? images.electric : images.combustion,
-          width: 700,
-          height: 848,
-          anchorY: 848
-        }),
-        sizeUnits: 'pixels',
-        getSize: 32,
-        pickable: true
-      });
-
-      const labelLayer = new deck.TextLayer({
-        id: 'fleet-labels',
-        data: data,
-        getPosition: d => [d.lon, d.lat],
-        getText: d => d.id,
-        getSize: 12,
-        getColor: [255, 255, 255],
-        getTextAnchor: 'middle',
-        getAlignmentBaseline: 'bottom'
-      });
-
-      return [iconLayer, labelLayer];
-    }
-
-    let taxiLayers = createTaxiLayers(fleet, images);
-
-    deckgl.setProps({
-      layers: [edgesLayer, nodesLayer].concat(taxiLayers)
-    });
-
-    function chooseNext(current, previous) {
-      const neighbors = adjacency[current] || [];
-      if (!neighbors.length) return null;
-      const filtered = neighbors.filter(n => n !== previous);
-      const choices = filtered.length ? filtered : neighbors;
-      const idx = Math.floor(Math.random() * choices.length);
-      return choices[idx];
-    }
-
-    function advanceVehicle(vehicle, dt) {
-      if (!vehicle.target || !nodeLookup[vehicle.target]) {
-        vehicle.target = chooseNext(vehicle.current, vehicle.previous);
-        vehicle.progress = 0;
-      }
-      vehicle.progress += vehicle.speed * speedMult * dt;
-      while (vehicle.target && vehicle.progress >= 1) {
-        vehicle.previous = vehicle.current;
-        vehicle.current = vehicle.target;
-        vehicle.progress -= 1;
-        vehicle.target = chooseNext(vehicle.current, vehicle.previous);
-      }
-      const start = nodeLookup[vehicle.current];
-      if (!start) return;
-      if (vehicle.target && nodeLookup[vehicle.target]) {
-        const end = nodeLookup[vehicle.target];
-        const t = Math.max(0, Math.min(1, vehicle.progress));
-        vehicle.lon = start.lon + (end.lon - start.lon) * t;
-        vehicle.lat = start.lat + (end.lat - start.lat) * t;
-      } else {
-        vehicle.lon = start.lon;
-        vehicle.lat = start.lat;
-      }
-    }
-
-    function updateTaxiLayers() {
-      const fresh = fleet.map(v => Object.assign({}, v));
-      taxiLayers = createTaxiLayers(fresh, images);
-      deckgl.setProps({
-        layers: [edgesLayer, nodesLayer].concat(taxiLayers)
-      });
-    }
-
-    function step(dt) {
-      if (!running) return;
-      fleet.forEach(v => advanceVehicle(v, dt));
-      updateTaxiLayers();
-    }
-
-    let lastTs = performance.now();
-    function animate(ts) {
-      const dt = (ts - lastTs) / 1000;
-      lastTs = ts;
-      if (running) {
-        step(dt);
-      }
-      requestAnimationFrame(animate);
-    }
-    requestAnimationFrame(animate);
-  </script>
+  <script src="data:text/javascript;base64,%(js_b64)s"></script>
 </body>
 </html>
-""" % {"payload_b64": payload_b64}
+""" % {"js_b64": js_b64}
+
 
     html(html_template, height=900, scrolling=False)
 

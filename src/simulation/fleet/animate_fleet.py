@@ -1,158 +1,86 @@
-"""Animate fleet moving randomly on Braga graph."""
+"""Shared fleet utilities for the live dashboard."""
 from __future__ import annotations
 
 import json
 import random
-from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Tuple
-
-import plotly.graph_objects as go
-
-Coord = Tuple[float, float]
+from typing import Dict, List, Optional
 
 
-def load_graph(graph_path: Path):
-    data = json.loads(graph_path.read_text())
-    nodes = {node["id"]: node for node in data["nodes"]}
-    edges = data["edges"]
-    adjacency: Dict[str, List[str]] = defaultdict(list)
-    for edge in edges:
-        src = str(edge.get("source"))
-        tgt = str(edge.get("target"))
-        if src in nodes and tgt in nodes:
-            adjacency[src].append(tgt)
-            adjacency[tgt].append(src)
-    return nodes, edges, adjacency
+@dataclass
+class VehicleState:
+    vehicle_id: str
+    vehicle_type: str
+    current: str
+    target: Optional[str]
+    previous: Optional[str]
+    progress: float
+    speed: float
+    lon: float
+    lat: float
 
 
-def load_fleet(fleet_path: Path):
-    return json.loads(fleet_path.read_text())
+
+def load_fleet(path: Optional[str]) -> List[dict]:
+    if not path:
+        return []
+    p = Path(path)
+    if not p.exists():
+        return []
+    data = json.loads(p.read_text())
+    if isinstance(data, dict) and "vehicles" in data:
+        return data["vehicles"]
+    if isinstance(data, list):
+        return data
+    return []
 
 
-def random_walk(node_id: str, adjacency: Dict[str, List[str]], steps: int, nodes: Dict[str, dict]) -> List[Coord]:
-    path = []
-    current = node_id
-    node_ids = list(nodes.keys())
-    for _ in range(steps):
-        node = nodes.get(current)
-        if node:
-            path.append((node["lon"], node["lat"]))
-        neighbors = adjacency.get(current)
-        if neighbors:
-            current = random.choice(neighbors)
-        else:
-            current = random.choice(node_ids)
-    node = nodes.get(current)
-    if node:
-        path.append((node["lon"], node["lat"]))
-    return path
+def choose_next(
+    current: str,
+    previous: Optional[str],
+    adjacency: Dict[str, List[str]],
+    rng: random.Random,
+) -> Optional[str]:
+    neighbors = adjacency.get(current, [])
+    if not neighbors:
+        return None
+    options = [n for n in neighbors if n != previous] or neighbors
+    return rng.choice(options)
 
 
-def build_animation(graph_path: Path, fleet_path: Path, steps: int, output: Path) -> Path:
-    nodes, edges, adjacency = load_graph(graph_path)
-    fleet = load_fleet(fleet_path)
+def create_vehicle(
+    vid: str,
+    start: str,
+    vtype: str,
+    adjacency: Dict[str, List[str]],
+    nodes: Dict[str, dict],
+    rng: random.Random,
+) -> VehicleState:
+    if start not in nodes:
+        start = rng.choice(list(nodes.keys()))
 
-    walks = {}
-    for vehicle in fleet:
-        start = vehicle.get("location_id")
-        if start not in nodes:
-            start = random.choice(list(nodes.keys()))
-        walks[vehicle["vehicle_id"]] = random_walk(start, adjacency, steps, nodes)
+    target = choose_next(start, None, adjacency, rng)
 
-    fig = go.Figure()
-    for edge in edges:
-        geom = edge.get("geometry")
-        if not geom:
-            continue
-        xs = [c[0] for c in geom]
-        ys = [c[1] for c in geom]
-        fig.add_trace(
-            go.Scattergeo(
-                lon=xs,
-                lat=ys,
-                mode="lines",
-                line=dict(color="#b0c4ff", width=1),
-                hoverinfo="skip",
-                showlegend=False,
-            )
-        )
+    progress = rng.uniform(0.0, 0.4)
+    speed = rng.uniform(0.2, 0.6)
 
-    palette = {"electric": "#2ecc71", "combustion": "#e74c3c"}
-    vehicle_colors = [palette.get(v.get("vehicle_type"), "#34495e") for v in fleet]
+    base = nodes[start]
+    lon, lat = base["lon"], base["lat"]
 
-    initial_lon = [walks[v["vehicle_id"]][0][0] for v in fleet]
-    initial_lat = [walks[v["vehicle_id"]][0][1] for v in fleet]
-    texts = [f"{v['vehicle_id']} ({v['vehicle_type']})" for v in fleet]
+    if target in nodes:
+        dst = nodes[target]
+        lon += (dst["lon"] - lon) * progress
+        lat += (dst["lat"] - lat) * progress
 
-    scatter = go.Scattergeo(
-        lon=initial_lon,
-        lat=initial_lat,
-        mode="markers",
-        marker=dict(symbol="square", size=10, color=vehicle_colors, line=dict(width=1, color="#111")),
-        hovertext=texts,
-        hoverinfo="text",
-        name="Veículos",
+    return VehicleState(
+        vehicle_id=vid,
+        vehicle_type=vtype,
+        current=start,
+        target=target,
+        previous=None,
+        progress=progress,
+        speed=speed,
+        lon=lon,
+        lat=lat,
     )
-    fig.add_trace(scatter)
-
-    frames = []
-    for step in range(1, steps):
-        lon = [walks[v["vehicle_id"]][step][0] for v in fleet]
-        lat = [walks[v["vehicle_id"]][step][1] for v in fleet]
-        frames.append(go.Frame(data=[go.Scattergeo(lon=lon, lat=lat, mode="markers")], name=str(step)))
-
-    fig.frames = frames
-    fig.update_layout(
-        title="Random Fleet Movement",
-        width=1200,
-        height=800,
-        geo=dict(
-            projection_type="mercator",
-            showcountries=False,
-            showsubunits=False,
-            showland=True,
-            landcolor="#f5f5f5",
-            bgcolor="#dfe9f3",
-            fitbounds="locations",
-        ),
-        updatemenus=[
-            dict(
-                type="buttons",
-                showactive=False,
-                y=1.05,
-                buttons=[
-                    dict(label="Play", method="animate", args=[None, {"frame": {"duration": 500, "redraw": False}, "fromcurrent": True}]),
-                    dict(label="Pause", method="animate", args=[[None], {"frame": {"duration": 0}, "mode": "immediate"}]),
-                ],
-            )
-        ],
-        sliders=[
-            dict(
-                steps=[dict(method="animate", args=[[str(k)], {"mode": "immediate", "frame": {"duration": 0}}], label=str(k)) for k in range(len(frames) + 1)],
-                currentvalue=dict(prefix="Step: "),
-            )
-        ],
-    )
-
-    output.parent.mkdir(parents=True, exist_ok=True)
-    fig.write_html(output, auto_open=False)
-    return output
-
-
-def main():
-    import argparse
-
-    parser = argparse.ArgumentParser(description="Animate fleet along random paths")
-    parser.add_argument("--graph", type=Path, default=Path("data/filtered_graph.json"))
-    parser.add_argument("--fleet", type=Path, default=Path("data/fleet_demo.json"))
-    parser.add_argument("--steps", type=int, default=60)
-    parser.add_argument("--output", type=Path, default=Path("results/fleet_animation.html"))
-    args = parser.parse_args()
-
-    out = build_animation(args.graph, args.fleet, args.steps, args.output)
-    print(f"Animation stored at {out}")
-
-
-if __name__ == "__main__":
-    main()

@@ -66,6 +66,12 @@ class ExportEdge:
     length: float | None = None
     travel_time: float | None = None
     highway: Any | None = None
+    speed_kph: float | None = None
+    oneway: bool | None = None
+    lanes: Any | None = None
+    lanes_forward: Any | None = None
+    lanes_backward: Any | None = None
+    junction: Any | None = None
 
 
 def _build_osm_filter(highway_types: Tuple[str, ...] | None) -> str | None:
@@ -117,6 +123,35 @@ def _estimate_speed(highway: str | None) -> float:
         "service": 20,
     }
     return speeds.get(highway, 40)
+
+
+def _coerce_speed_kph(value: Any) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, (list, tuple, set)):
+        for item in value:
+            coerced = _coerce_speed_kph(item)
+            if coerced is not None:
+                return coerced
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _oneway_direction(tag: str | None) -> str:
+    """Return oneway direction: 'forward', 'backward', or 'both'."""
+    if not tag:
+        return "both"
+    tag = tag.strip().lower()
+    if tag in {"yes", "true", "1"}:
+        return "forward"
+    if tag in {"-1", "reverse"}:
+        return "backward"
+    if tag in {"no", "false", "0", "reversible"}:
+        return "both"
+    return "both"
 
 
 def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -177,7 +212,13 @@ out body;
         highway = tags.get("highway")
         if highway_types and highway not in highway_types:
             continue
-        oneway = tags.get("oneway") == "yes"
+        oneway_tag = tags.get("oneway")
+        oneway_dir = _oneway_direction(oneway_tag)
+        oneway = oneway_dir != "both"
+        lanes = tags.get("lanes")
+        lanes_forward = tags.get("lanes:forward")
+        lanes_backward = tags.get("lanes:backward")
+        junction = tags.get("junction")
         nodes = element.get("nodes", [])
         for u, v in zip(nodes, nodes[1:]):
             if u not in nodes_lookup or v not in nodes_lookup:
@@ -187,18 +228,43 @@ out body;
             length_km = _haversine_km(start["lat"], start["lon"], end["lat"], end["lon"])
             speed = _estimate_speed(highway)
             travel_time_min = (length_km / speed) * 60 if speed else None
-            edge_data = {
-                "source": start["id"],
-                "target": end["id"],
+
+            base_edge = {
                 "length_km": length_km,
                 "travel_time_min": travel_time_min,
                 "highway": highway,
+                "speed_km/h": speed,
+                "oneway": oneway,
+                "lanes": lanes,
+                "lanes_forward": lanes_forward,
+                "lanes_backward": lanes_backward,
+                "junction": junction,
             }
-            edges.append(edge_data)
-            if not oneway:
+
+            if oneway_dir == "backward":
                 edges.append(
-                    {**edge_data, "source": edge_data["target"], "target": edge_data["source"]}
+                    {
+                        **base_edge,
+                        "source": end["id"],
+                        "target": start["id"],
+                    }
                 )
+            else:
+                edges.append(
+                    {
+                        **base_edge,
+                        "source": start["id"],
+                        "target": end["id"],
+                    }
+                )
+                if not oneway:
+                    edges.append(
+                        {
+                            **base_edge,
+                            "source": end["id"],
+                            "target": start["id"],
+                        }
+                    )
 
     return {
         "nodes": [
@@ -260,6 +326,12 @@ def _edge_records(G: nx.MultiDiGraph) -> Iterable[ExportEdge]:
             length=data.get("length"),
             travel_time=data.get("travel_time"),
             highway=data.get("highway"),
+            speed_kph=_coerce_speed_kph(data.get("speed_kph")),
+            oneway=data.get("oneway"),
+            lanes=data.get("lanes"),
+            lanes_forward=data.get("lanes:forward"),
+            lanes_backward=data.get("lanes:backward"),
+            junction=data.get("junction"),
         )
 
 
