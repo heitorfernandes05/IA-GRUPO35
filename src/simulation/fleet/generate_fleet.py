@@ -27,10 +27,18 @@ def load_graph(graph_path: Path):
 def generate_fleet(nodes: dict, count: int = 10) -> List[Vehicle]:
     node_ids = list(nodes.keys())
     fleet = []
+    capacity_plan = {
+        "elétrico": [4] * 5 + [6] * 3 + [8] * 2,
+        "combustão": [4] * 5 + [6] * 3 + [8] * 2,
+    }
+    capacity_index = {key: 0 for key in capacity_plan}
     for i in range(count):
         vehicle_type = "elétrico" if i % 2 == 0 else "combustão"
         node_id = node_ids[(i * 7) % len(node_ids)]
-        capacity = 4
+        plan = capacity_plan[vehicle_type]
+        idx = capacity_index[vehicle_type]
+        capacity = plan[idx] if idx < len(plan) else plan[-1]
+        capacity_index[vehicle_type] = idx + 1
         autonomy_max = 200.0 if vehicle_type == "elétrico" else 500.0
         autonomy_current = autonomy_max * 0.6
         cost_per_km = 0.15 if vehicle_type == "elétrico" else 0.3

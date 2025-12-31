@@ -6,7 +6,7 @@
     "autonomy_max": 200.0,
     "autonomy_current": 120.0,
     "cost_per_km": 0.15,
-    "location_id": "26267410"
+    "location_id": "26267365"
   },
   {
     "vehicle_id": "TX-01",
@@ -15,7 +15,7 @@
     "autonomy_max": 500.0,
     "autonomy_current": 300.0,
     "cost_per_km": 0.3,
-    "location_id": "26267417"
+    "location_id": "26267393"
   },
   {
     "vehicle_id": "TX-02",
@@ -24,7 +24,7 @@
     "autonomy_max": 200.0,
     "autonomy_current": 120.0,
     "cost_per_km": 0.15,
-    "location_id": "26270227"
+    "location_id": "26267415"
   },
   {
     "vehicle_id": "TX-03",
@@ -33,7 +33,7 @@
     "autonomy_max": 500.0,
     "autonomy_current": 300.0,
     "cost_per_km": 0.3,
-    "location_id": "208911309"
+    "location_id": "26269013"
   },
   {
     "vehicle_id": "TX-04",
@@ -42,7 +42,7 @@
     "autonomy_max": 200.0,
     "autonomy_current": 120.0,
     "cost_per_km": 0.15,
-    "location_id": "208928901"
+    "location_id": "26270224"
   },
   {
     "vehicle_id": "TX-05",
@@ -51,7 +51,7 @@
     "autonomy_max": 500.0,
     "autonomy_current": 300.0,
     "cost_per_km": 0.3,
-    "location_id": "208949056"
+    "location_id": "26270232"
   },
   {
     "vehicle_id": "TX-06",
@@ -60,7 +60,7 @@
     "autonomy_max": 200.0,
     "autonomy_current": 120.0,
     "cost_per_km": 0.15,
-    "location_id": "208954749"
+    "location_id": "26270460"
   },
   {
     "vehicle_id": "TX-07",
@@ -69,7 +69,7 @@
     "autonomy_max": 500.0,
     "autonomy_current": 300.0,
     "cost_per_km": 0.3,
-    "location_id": "208954767"
+    "location_id": "26270467"
   },
   {
     "vehicle_id": "TX-08",
@@ -78,7 +78,7 @@
     "autonomy_max": 200.0,
     "autonomy_current": 120.0,
     "cost_per_km": 0.15,
-    "location_id": "210581695"
+    "location_id": "26270747"
   },
   {
     "vehicle_id": "TX-09",
@@ -87,96 +87,96 @@
     "autonomy_max": 500.0,
     "autonomy_current": 300.0,
     "cost_per_km": 0.3,
-    "location_id": "210606620"
+    "location_id": "26270759"
   },
   {
     "vehicle_id": "TX-10",
     "vehicle_type": "elétrico",
-    "capacity": 4,
+    "capacity": 6,
     "autonomy_max": 200.0,
     "autonomy_current": 120.0,
     "cost_per_km": 0.15,
-    "location_id": "210610909"
+    "location_id": "26270767"
   },
   {
     "vehicle_id": "TX-11",
     "vehicle_type": "combustão",
-    "capacity": 4,
+    "capacity": 6,
     "autonomy_max": 500.0,
     "autonomy_current": 300.0,
     "cost_per_km": 0.3,
-    "location_id": "210955631"
+    "location_id": "26270775"
   },
   {
     "vehicle_id": "TX-12",
     "vehicle_type": "elétrico",
-    "capacity": 4,
+    "capacity": 6,
     "autonomy_max": 200.0,
     "autonomy_current": 120.0,
     "cost_per_km": 0.15,
-    "location_id": "211283266"
+    "location_id": "26270782"
   },
   {
     "vehicle_id": "TX-13",
     "vehicle_type": "combustão",
-    "capacity": 4,
+    "capacity": 6,
     "autonomy_max": 500.0,
     "autonomy_current": 300.0,
     "cost_per_km": 0.3,
-    "location_id": "211283279"
+    "location_id": "208911305"
   },
   {
     "vehicle_id": "TX-14",
     "vehicle_type": "elétrico",
-    "capacity": 4,
+    "capacity": 6,
     "autonomy_max": 200.0,
     "autonomy_current": 120.0,
     "cost_per_km": 0.15,
-    "location_id": "211308046"
+    "location_id": "208913344"
   },
   {
     "vehicle_id": "TX-15",
     "vehicle_type": "combustão",
-    "capacity": 4,
+    "capacity": 6,
     "autonomy_max": 500.0,
     "autonomy_current": 300.0,
     "cost_per_km": 0.3,
-    "location_id": "211308057"
+    "location_id": "208949053"
   },
   {
     "vehicle_id": "TX-16",
     "vehicle_type": "elétrico",
-    "capacity": 4,
+    "capacity": 8,
     "autonomy_max": 200.0,
     "autonomy_current": 120.0,
     "cost_per_km": 0.15,
-    "location_id": "211311471"
+    "location_id": "208949067"
   },
   {
     "vehicle_id": "TX-17",
     "vehicle_type": "combustão",
-    "capacity": 4,
+    "capacity": 8,
     "autonomy_max": 500.0,
     "autonomy_current": 300.0,
     "cost_per_km": 0.3,
-    "location_id": "211327585"
+    "location_id": "208954760"
   },
   {
     "vehicle_id": "TX-18",
     "vehicle_type": "elétrico",
-    "capacity": 4,
+    "capacity": 8,
     "autonomy_max": 200.0,
     "autonomy_current": 120.0,
     "cost_per_km": 0.15,
-    "location_id": "211328743"
+    "location_id": "208957132"
   },
   {
     "vehicle_id": "TX-19",
     "vehicle_type": "combustão",
-    "capacity": 4,
+    "capacity": 8,
     "autonomy_max": 500.0,
     "autonomy_current": 300.0,
     "cost_per_km": 0.3,
-    "location_id": "211334527"
+    "location_id": "208971327"
   }
 ]

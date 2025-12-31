@@ -10,8 +10,10 @@
     const requestCfg = payload.requests_cfg || {};
     const requestsPort = payload.requests_port || 8766;
     const fleetPort = payload.fleet_port || 8776;
+    const trafficPort = payload.traffic_port || 8786;
     const requestsEndpoint = `http://127.0.0.1:${requestsPort}/requests`;
     const fleetEndpoint = `http://127.0.0.1:${fleetPort}/fleet`;
+    const trafficEndpoint = `http://127.0.0.1:${trafficPort}/traffic`;
     let fleet = payload.vehicles;
     let running = Boolean(payload.running);
     let speedMult = Number(payload.speed) || 1.0;
@@ -38,6 +40,30 @@
       edgeLength[key] = Number.isFinite(len) ? len * 1000 : null;
     });
 
+    function refreshTraffic() {
+      fetch(trafficEndpoint)
+        .then(resp => resp.ok ? resp.json() : null)
+        .then(data => {
+          if (!data || !Array.isArray(data.edges)) return;
+          data.edges.forEach(edge => {
+            const key = edge.key || `${edge.source}->${edge.target}`;
+            if (!key) return;
+            const speed = Number(edge.speed_kph);
+            if (Number.isFinite(speed)) {
+              edgeSpeed[key] = speed;
+            }
+            const len = Number(edge.length_km);
+            if (Number.isFinite(len)) {
+              edgeLength[key] = len * 1000;
+            }
+          });
+        })
+        .catch(function() { return; });
+    }
+
+    refreshTraffic();
+    setInterval(refreshTraffic, 2000);
+
     const deckgl = new deck.DeckGL({
       container: 'deck-container',
       initialViewState: {
@@ -51,7 +77,13 @@
       getTooltip: info => {
         if (!info.object) return null;
         if (info.layer && info.layer.id === 'nodes') {
-          return { html: `<b>ID:</b> ${info.object.id}<br><b>Freguesia:</b> ${info.object.region}` };
+          const lat = info.object.lat != null ? Number(info.object.lat).toFixed(5) : '—';
+          const lon = info.object.lon != null ? Number(info.object.lon).toFixed(5) : '—';
+          return {
+            html: `<b>ID:</b> ${info.object.id}<br>` +
+              `<b>Freguesia:</b> ${info.object.region}<br>` +
+              `<b>Lat/Lon:</b> ${lat}, ${lon}`
+          };
         }
         if (info.layer && info.layer.id === 'requests-active') {
           const pickup = (info.object.pickup_lat != null && info.object.pickup_lon != null)
@@ -62,6 +94,7 @@
             : '—';
           const req = info.object.request_id ? requestIndex[info.object.request_id] : null;
           const status = req ? req.status : 'pending';
+          const priority = req && req.priority ? req.priority : 'normal';
           let elapsedMs = null;
           if (req) {
             if (status === 'ongoing') {
@@ -73,6 +106,7 @@
           const elapsed = elapsedMs != null ? formatDuration(elapsedMs) : '—';
           return {
             html: `<b>Pedido:</b> ${info.object.request_id}<br>` +
+              `<b>Prioridade:</b> ${priority}<br>` +
               `<b>Estado:</b> ${status}<br>` +
               `<b>Tempo:</b> ${elapsed}<br>` +
               `<b>Pickup:</b> ${pickup}<br>` +
@@ -81,9 +115,15 @@
         }
         if (info.layer && info.layer.id && info.layer.id.startsWith('fleet')) {
           const req = info.object.request_id ? info.object.request_id : '—';
+          const capacity = info.object.capacity != null ? info.object.capacity : '—';
+          const speed = info.object.current_speed_kph != null
+            ? `${Number(info.object.current_speed_kph).toFixed(1)} km/h`
+            : '—';
           return {
             html: `<b>Táxi:</b> ${info.object.id}<br>` +
               `<b>Tipo:</b> ${info.object.type}<br>` +
+              `<b>Capacidade:</b> ${capacity}<br>` +
+              `<b>Velocidade:</b> ${speed}<br>` +
               `<b>Pedido:</b> ${req}`
           };
         }
@@ -102,15 +142,110 @@
         active: false,
         request_id: null,
         type: null,
+        priority: null,
         region: item.region,
         zone: item.zone,
         created_at: null
       };
     });
 
+    const candidateWeights = new Map();
+    function computeCandidateWeights() {
+      const radiusMeters = 600;
+      requestCandidates.forEach(item => {
+        const baseNode = nodeLookup[item.id];
+        if (!baseNode) {
+          candidateWeights.set(item.id, 1);
+          return;
+        }
+        let density = 0;
+        requestCandidates.forEach(other => {
+          if (other.id === item.id) return;
+          const otherNode = nodeLookup[other.id];
+          if (!otherNode) return;
+          if (distanceMeters(baseNode.lat, baseNode.lon, otherNode.lat, otherNode.lon) <= radiusMeters) {
+            density += 1;
+          }
+        });
+        let weight = Math.max(1, density);
+        if (item.zone && String(item.zone).startsWith('focal')) {
+          weight *= 2.0;
+        }
+        candidateWeights.set(item.id, weight);
+      });
+    }
+    computeCandidateWeights();
+
+    const requestsTableBody = document.getElementById('requests-table-body');
+    const requestsEmpty = document.getElementById('requests-empty');
+
+    function formatElapsed(ms) {
+      const total = Math.max(0, Math.round(ms / 1000));
+      return total.toFixed(1);
+    }
+
+    function formatTime(ts) {
+      if (!ts) return '—';
+      return new Date(ts).toLocaleTimeString();
+    }
+
+    function renderRequestsTable(rows) {
+      if (!requestsTableBody || !requestsEmpty) return;
+      requestsTableBody.innerHTML = '';
+      if (!rows.length) {
+        requestsEmpty.style.display = 'block';
+        return;
+      }
+      requestsEmpty.style.display = 'none';
+      rows.forEach(row => {
+        const tr = document.createElement('tr');
+        tr.innerHTML =
+          `<td>${row.id}</td>` +
+          `<td>${row.priority}</td>` +
+          `<td>${row.status}</td>` +
+          `<td>${row.pickup}</td>` +
+          `<td>${row.dropoff}</td>` +
+          `<td>${row.created}</td>` +
+          `<td>${row.elapsed}</td>`;
+        requestsTableBody.appendChild(tr);
+      });
+    }
+
+    function refreshRequestsTable() {
+      const now = Date.now();
+      const rows = requests
+        .filter(req => req.status === 'pending' || req.status === 'ongoing')
+        .filter(req => !activeNodes.size || activeNodes.has(req.pickup) || activeNodes.has(req.dropoff))
+        .map(req => {
+          const elapsed = req.status === 'ongoing' && req.pickup_at
+            ? now - req.pickup_at
+            : now - (req.created_at || now);
+          const pickupNode = nodeLookup[req.pickup];
+          const dropoffNode = nodeLookup[req.dropoff];
+          const pickupLabel = pickupNode
+            ? `${pickupNode.lat.toFixed(5)}, ${pickupNode.lon.toFixed(5)}`
+            : '—';
+          const dropoffLabel = dropoffNode
+            ? `${dropoffNode.lat.toFixed(5)}, ${dropoffNode.lon.toFixed(5)}`
+            : '—';
+          return {
+            id: req.request_id || '—',
+            priority: req.priority || 'normal',
+            status: req.status || 'pending',
+            pickup: pickupLabel,
+            dropoff: dropoffLabel,
+            created: formatTime(req.created_at),
+            elapsed: formatElapsed(elapsed)
+          };
+        });
+      renderRequestsTable(rows);
+    }
+
     fleet.forEach(v => {
       if (!v.request_id) v.request_id = null;
       if (typeof v.occupied !== 'boolean') v.occupied = false;
+      if (v.capacity == null) v.capacity = null;
+      if (v.current_speed_kph == null) v.current_speed_kph = null;
     });
 
     let requests = [];
@@ -159,8 +294,10 @@
       const fleetPayload = fleet.map(v => ({
         id: v.id,
         type: v.type,
+        capacity: v.capacity,
         occupied: Boolean(v.occupied),
         request_id: v.request_id,
+        current_speed_kph: v.current_speed_kph,
         lon: v.lon,
         lat: v.lat,
         current: v.current,
@@ -203,22 +340,36 @@
       if (activeRequestCount() >= maxActive) return;
       const available = requestCandidates.filter(item => !activeNodes.has(item.id));
       if (available.length < 2) return;
-      const pickIndex = Math.floor(Math.random() * available.length);
-      const pickup = available[pickIndex];
-      available.splice(pickIndex, 1);
-      const dropoff = available[Math.floor(Math.random() * available.length)];
+      function weightedPick(list) {
+        let total = 0;
+        list.forEach(item => {
+          total += candidateWeights.get(item.id) || 1;
+        });
+        let pick = Math.random() * total;
+        for (let i = 0; i < list.length; i++) {
+          pick -= candidateWeights.get(list[i].id) || 1;
+          if (pick <= 0) return list[i];
+        }
+        return list[list.length - 1];
+      }
+      const pickup = weightedPick(available);
+      const remaining = available.filter(item => item.id !== pickup.id);
+      const dropoff = weightedPick(remaining);
       requestCounter += 1;
       const requestId = `REQ-${String(requestCounter).padStart(4, '0')}`;
       const now = Date.now();
+      const priority = Math.random() < (1 / 4) ? 'premium' : 'normal';
 
       requestState[pickup.id].active = true;
       requestState[pickup.id].request_id = requestId;
       requestState[pickup.id].type = 'pick-up';
+      requestState[pickup.id].priority = priority;
       requestState[pickup.id].created_at = now;
 
       requestState[dropoff.id].active = true;
       requestState[dropoff.id].request_id = requestId;
       requestState[dropoff.id].type = 'drop off';
+      requestState[dropoff.id].priority = priority;
       requestState[dropoff.id].created_at = now;
 
       activeNodes.add(pickup.id);
@@ -227,6 +378,7 @@
         request_id: requestId,
         pickup: pickup.id,
         dropoff: dropoff.id,
+        priority: priority,
         created_at: now,
         status: 'pending',
         pickup_done: false,
@@ -253,6 +405,7 @@
               requestState[nodeId].active = false;
               requestState[nodeId].request_id = null;
               requestState[nodeId].type = null;
+              requestState[nodeId].priority = null;
               requestState[nodeId].created_at = null;
               activeNodes.delete(nodeId);
             }
@@ -281,6 +434,8 @@
     }
 
     scheduleNextRequest();
+    refreshRequestsTable();
+    setInterval(refreshRequestsTable, 2000);
 
     const edgesLayer = new deck.PathLayer({
       id: 'edges',
@@ -302,8 +457,10 @@
 
     const requestIcons = {
       pickup_active: { url: images.pickup_active, width: 441, height: 427, anchorY: 213 },
+      pickup_active_premium: { url: images.pickup_active_premium, width: 441, height: 427, anchorY: 213 },
       pickup_inactive: { url: images.pickup_inactive, width: 440, height: 426, anchorY: 213 },
-      dropoff_active: { url: images.dropoff_active, width: 442, height: 429, anchorY: 214 }
+      dropoff_active: { url: images.dropoff_active, width: 442, height: 429, anchorY: 214 },
+      dropoff_active_premium: { url: images.dropoff_active_premium, width: 442, height: 429, anchorY: 214 }
     };
     const requestIconFallback =
       requestIcons.pickup_active || requestIcons.pickup_inactive || requestIcons.dropoff_active;
@@ -318,10 +475,10 @@
         let isActive = false;
         if (state.active) {
           if (state.type === 'pick-up') {
-            iconKey = 'pickup_active';
+            iconKey = state.priority === 'premium' ? 'pickup_active_premium' : 'pickup_active';
             isActive = true;
           } else if (state.type === 'drop off') {
-            iconKey = 'dropoff_active';
+            iconKey = state.priority === 'premium' ? 'dropoff_active_premium' : 'dropoff_active';
             isActive = true;
           }
         } else {
@@ -495,6 +652,7 @@
       const speedKph = edgeSpeed[key] || defaultSpeedKph;
       const lengthM = edgeLength[key] || distanceMeters(start.lat, start.lon, end.lat, end.lon);
       const speedMps = (speedKph * speedMult * (vehicle.speed_factor || 1)) / 3.6;
+      vehicle.current_speed_kph = speedKph * speedMult * (vehicle.speed_factor || 1);
       const delta = lengthM > 0 ? (speedMps * dt) / lengthM : 0;
       vehicle.progress += delta;
 
@@ -558,6 +716,7 @@
               requestState[nodeId].active = false;
               requestState[nodeId].request_id = null;
               requestState[nodeId].type = null;
+              requestState[nodeId].priority = null;
               requestState[nodeId].created_at = null;
               activeNodes.delete(nodeId);
               requestIndex[reqId].pickup_done = true;
@@ -583,6 +742,7 @@
             requestState[nodeId].active = false;
             requestState[nodeId].request_id = null;
             requestState[nodeId].type = null;
+            requestState[nodeId].priority = null;
             requestState[nodeId].created_at = null;
             activeNodes.delete(nodeId);
             taxi.request_id = null;

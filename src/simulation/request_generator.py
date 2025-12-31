@@ -45,6 +45,21 @@ def _build_request_candidates(
     adjacency: Dict[str, List[str]],
     rng: random.Random,
 ) -> Dict[str, Dict[str, str]]:
+    default_center = (41.5496, -8.4200)
+    focal_points = [
+        (41.55187, -8.42056),
+        (41.54908, -8.43388),
+        (41.55720, -8.40719),
+        (41.55829, -8.39801),
+        (41.56874, -8.40209),
+        (41.54310, -8.41824),
+        (41.54181, -8.40089),
+        (41.52575, -8.41677),
+    ]
+    focal_radius_km = 0.7
+    focal_max_per_point = 12
+    decay_km = 2.5
+    min_weight = 0.05
     def _is_roundabout_candidate(node_id: str) -> bool:
         neighbors = adjacency.get(node_id, [])
         if len(neighbors) < 2:
@@ -80,47 +95,88 @@ def _build_request_candidates(
                     queue.append((nxt, depth + 1))
         return False
 
-    regions: Dict[str, List[str]] = {}
-    for node_id, data in nodes.items():
-        regions.setdefault(data.get("region", "Desconhecido"), []).append(node_id)
-
-    region_counts = sorted(regions.items(), key=lambda item: len(item[1]), reverse=True)
-    candidates: Dict[str, Dict[str, str]] = {}
-
-    focal_zones = [
-        ("Avenida da Liberdade", (41.5532, -8.4267), 0.8),
-        ("Braga Parque", (41.5604, -8.4008), 0.9),
-        ("Hospital de Braga", (41.5537, -8.4169), 0.9),
-    ]
-
-    for name, center, radius_km in focal_zones:
-        picks = _select_nodes_near(nodes, center, radius_km, max_nodes=40)
-        for node_id in picks:
-            candidates.setdefault(
-                node_id,
-                {"region": nodes[node_id].get("region", "Desconhecido"), "zone": f"poi:{name}"},
-            )
-
-    for region_name, region_nodes in region_counts[:6]:
-        picks = rng.sample(region_nodes, k=min(35, len(region_nodes)))
-        for node_id in picks:
-            candidates.setdefault(
-                node_id,
-                {"region": nodes[node_id].get("region", "Desconhecido"), "zone": f"freguesia:{region_name}"},
-            )
+    def _weight_for_node(node_id: str) -> float:
+        node = nodes[node_id]
+        dist_center = _haversine_km((node["lat"], node["lon"]), default_center)
+        weight = math.exp(-dist_center / decay_km)
+        if weight < min_weight:
+            weight = min_weight
+        min_focal = min(
+            _haversine_km((node["lat"], node["lon"]), point) for point in focal_points
+        )
+        if min_focal <= focal_radius_km:
+            boost = 1.0 + (1.5 * (1.0 - (min_focal / focal_radius_km)))
+            weight *= boost
+        return weight
 
     selected: Dict[str, Dict[str, str]] = {}
     blocked: set[str] = set()
-    items = list(candidates.items())
-    rng.shuffle(items)
-    for node_id, meta in items:
-        if node_id in blocked:
-            continue
-        if _is_roundabout_candidate(node_id):
-            continue
-        selected[node_id] = meta
+    roundabout_cache: Dict[str, bool] = {}
+
+    def _is_roundabout(node_id: str) -> bool:
+        if node_id in roundabout_cache:
+            return roundabout_cache[node_id]
+        value = _is_roundabout_candidate(node_id)
+        roundabout_cache[node_id] = value
+        return value
+
+    def _try_add(node_id: str, zone: str) -> bool:
+        if node_id in selected or node_id in blocked:
+            return False
+        if _is_roundabout(node_id):
+            return False
+        selected[node_id] = {
+            "region": nodes[node_id].get("region", "Desconhecido"),
+            "zone": zone,
+        }
         blocked.add(node_id)
         blocked.update(adjacency.get(node_id, []))
+        return True
+
+    for idx, point in enumerate(focal_points, start=1):
+        picks = _select_nodes_near(nodes, point, focal_radius_km, max_nodes=50)
+        count = 0
+        for node_id in picks:
+            if _try_add(node_id, f"focal:{idx}"):
+                count += 1
+            if count >= focal_max_per_point:
+                break
+
+    eligible = [
+        node_id
+        for node_id, neighbors in adjacency.items()
+        if neighbors and node_id not in blocked
+    ]
+
+    max_total = max(200, int(len(eligible) * 0.03))
+    max_total = min(max_total, 600)
+
+    candidates = [(node_id, _weight_for_node(node_id)) for node_id in eligible]
+
+    while len(selected) < max_total and candidates:
+        total = sum(weight for _, weight in candidates)
+        pick = rng.random() * total
+        upto = 0.0
+        chosen = None
+        for node_id, weight in candidates:
+            upto += weight
+            if upto >= pick:
+                chosen = node_id
+                break
+        if chosen is None:
+            break
+        if _try_add(chosen, "city"):
+            blocked_neighbors = adjacency.get(chosen, [])
+            if blocked_neighbors:
+                candidates = [
+                    (nid, wt)
+                    for nid, wt in candidates
+                    if nid not in blocked_neighbors and nid != chosen
+                ]
+            else:
+                candidates = [(nid, wt) for nid, wt in candidates if nid != chosen]
+        else:
+            candidates = [(nid, wt) for nid, wt in candidates if nid != chosen]
 
     return selected
 
@@ -135,12 +191,29 @@ def _start_state_server(output_path: str, endpoint: str, start_port: int = 8766)
             self.send_response(status_code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
             self.end_headers()
 
         def do_OPTIONS(self) -> None:  # noqa: N802
             self._set_headers()
+
+        def do_GET(self) -> None:  # noqa: N802
+            if self.path != endpoint:
+                self._set_headers(404)
+                self.wfile.write(b'{"status":"not_found"}')
+                return
+            if not output.exists():
+                self._set_headers(200)
+                self.wfile.write(b'{"requests":[], "active_nodes":[]}')
+                return
+            try:
+                content = output.read_text(encoding="utf-8")
+                self._set_headers(200)
+                self.wfile.write(content.encode("utf-8"))
+            except OSError:
+                self._set_headers(500)
+                self.wfile.write(b'{"status":"error"}')
 
         def do_POST(self) -> None:  # noqa: N802
             if self.path != endpoint:

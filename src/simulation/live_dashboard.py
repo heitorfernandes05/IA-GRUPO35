@@ -23,6 +23,7 @@ from src.simulation.request_generator import (
     _start_state_server,
     write_request_candidates,
 )
+from src.simulation.traffic_simulation import start_traffic_writer
 
 
 # =========================================================
@@ -152,7 +153,9 @@ def main() -> None:
         ("Táxi combustão (ocupado)", "src/simulation/images/combustion_car_full.png"),
         ("Ponto de recolha", "src/simulation/images/pick-up_inactive.png"),
         ("Pedido ativo (pick-up)", "src/simulation/images/pick-up_active.png"),
+        ("Pedido premium (pick-up)", "src/simulation/images/pick-up_active_premium.png"),
         ("Pedido ativo (drop-off)", "src/simulation/images/drop-off_active.png"),
+        ("Pedido premium (drop-off)", "src/simulation/images/drop-off_active_premium.png"),
     ]
     legend_icons = {path: encode_icon(path) for _, path in legend_items}
     for label, path in legend_items:
@@ -181,8 +184,9 @@ def main() -> None:
             vid = str(vdata.get("vehicle_id"))
             start = str(vdata.get("location_id"))
             vtype = vdata.get("vehicle_type", "unknown")
+            capacity = vdata.get("capacity")
             vehicles.append(
-                create_vehicle(vid, start, vtype, adjacency, nodes, rng)
+                create_vehicle(vid, start, vtype, capacity, adjacency, nodes, rng)
             )
 
         st.session_state.vehicles = vehicles
@@ -230,6 +234,7 @@ def main() -> None:
         {
             "id": v.vehicle_id,
             "type": v.vehicle_type,
+            "capacity": v.capacity,
             "occupied": False,
             "request_id": None,
             "current": v.current,
@@ -253,8 +258,13 @@ def main() -> None:
         write_request_candidates("data/request_candidates.json", candidates, nodes)
         st.session_state.request_candidates_written = True
 
+    if "traffic_writer_started" not in st.session_state:
+        start_traffic_writer(str(graph_path), output_path="data/traffic_state.json")
+        st.session_state.traffic_writer_started = True
+
     requests_port = _start_state_server("data/requests_state.json", "/requests", 8766)
     fleet_port = _start_state_server("data/fleet_state.json", "/fleet", 8776)
+    traffic_port = _start_state_server("data/traffic_state.json", "/traffic", 8786)
 
     if min_interval > max_interval:
         min_interval, max_interval = max_interval, min_interval
@@ -272,6 +282,7 @@ def main() -> None:
         "request_candidates": candidate_payload,
         "fleet_port": fleet_port,
         "requests_port": requests_port,
+        "traffic_port": traffic_port,
         "requests_cfg": {
             "min_interval": float(min_interval),
             "max_interval": float(max_interval),
@@ -284,8 +295,10 @@ def main() -> None:
             "electric_full": encode_icon("src/simulation/images/electric_car_full.png"),
             "combustion_full": encode_icon("src/simulation/images/combustion_car_full.png"),
             "pickup_active": encode_icon("src/simulation/images/pick-up_active.png"),
+            "pickup_active_premium": encode_icon("src/simulation/images/pick-up_active_premium.png"),
             "pickup_inactive": encode_icon("src/simulation/images/pick-up_inactive.png"),
             "dropoff_active": encode_icon("src/simulation/images/drop-off_active.png"),
+            "dropoff_active_premium": encode_icon("src/simulation/images/drop-off_active_premium.png"),
         },
     }
 
@@ -305,18 +318,58 @@ def main() -> None:
   <script src="https://unpkg.com/deck.gl@8.9.0/dist.min.js"></script>
   <style>
     body { margin: 0; background: #0b0b0b; }
-    #deck-container { position: absolute; top: 0; bottom: 0; left: 0; right: 0; }
+    #layout { display: flex; flex-direction: column; height: 100vh; }
+    #deck-container { flex: 1 1 auto; position: relative; min-height: 520px; }
+    #requests-panel {
+      border-top: 1px solid #1f2937;
+      padding: 12px 16px;
+      color: #e5e7eb;
+      background: #0b0b0b;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    #requests-table-wrapper {
+      max-height: 260px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+    #requests-title { font-weight: 600; margin-bottom: 8px; }
+    #requests-table { width: 100%%; border-collapse: collapse; font-size: 14px; }
+    #requests-table thead tr { border-bottom: 1px solid #2f2f2f; text-align: left; }
+    #requests-table th, #requests-table td { padding: 6px 8px; }
+    #requests-empty { opacity: 0.7; margin-top: 6px; }
   </style>
 </head>
 <body>
-  <div id="deck-container"></div>
+  <div id="layout">
+    <div id="deck-container"></div>
+    <div id="requests-panel">
+      <div id="requests-title">Pedidos ativos</div>
+      <div id="requests-table-wrapper">
+        <table id="requests-table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Prioridade</th>
+              <th>Estado</th>
+              <th>Pickup</th>
+              <th>Dropoff</th>
+              <th>Criado</th>
+              <th>Tempo (s)</th>
+            </tr>
+          </thead>
+          <tbody id="requests-table-body"></tbody>
+        </table>
+        <div id="requests-empty">Sem pedidos ativos.</div>
+      </div>
+    </div>
+  </div>
   <script src="data:text/javascript;base64,%(js_b64)s"></script>
 </body>
 </html>
 """ % {"js_b64": js_b64}
 
 
-    html(html_template, height=900, scrolling=False)
+    html(html_template, height=1000, scrolling=False)
 
 
 if __name__ == "__main__":

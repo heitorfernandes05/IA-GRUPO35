@@ -12,6 +12,7 @@ from typing import Dict, List, Optional
 class VehicleState:
     vehicle_id: str
     vehicle_type: str
+    capacity: int | None
     current: str
     target: Optional[str]
     previous: Optional[str]
@@ -53,6 +54,7 @@ def create_vehicle(
     vid: str,
     start: str,
     vtype: str,
+    capacity: int | None,
     adjacency: Dict[str, List[str]],
     nodes: Dict[str, dict],
     rng: random.Random,
@@ -76,6 +78,7 @@ def create_vehicle(
     return VehicleState(
         vehicle_id=vid,
         vehicle_type=vtype,
+        capacity=capacity,
         current=start,
         target=target,
         previous=None,
