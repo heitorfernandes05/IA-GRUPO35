@@ -17,6 +17,20 @@
     let fleet = payload.vehicles;
     let running = Boolean(payload.running);
     let speedMult = Number(payload.speed) || 1.0;
+    let consumptionMult = Number(payload.consumption_mult) || 1.0;
+    const fleetStatic = {};
+    fleet.forEach(v => {
+      fleetStatic[v.id] = {
+        autonomy_max: v.autonomy_max,
+        initial_autonomy: v.initial_autonomy,
+        base_consumption: v.base_consumption,
+        consumption_cost: v.consumption_cost
+      };
+      delete v.autonomy_max;
+      delete v.initial_autonomy;
+      delete v.base_consumption;
+      delete v.consumption_cost;
+    });
 
     const nodeLookup = {};
     nodes.forEach(function(n) { nodeLookup[n.id] = n; });
@@ -119,11 +133,19 @@
           const speed = info.object.current_speed_kph != null
             ? `${Number(info.object.current_speed_kph).toFixed(1)} km/h`
             : '—';
+          const autonomy = info.object.current_autonomy != null
+            ? Number(info.object.current_autonomy).toFixed(2)
+            : '—';
+          const consumption = info.object.consumption != null
+            ? Number(info.object.consumption).toFixed(3)
+            : '—';
           return {
             html: `<b>Táxi:</b> ${info.object.id}<br>` +
               `<b>Tipo:</b> ${info.object.type}<br>` +
               `<b>Capacidade:</b> ${capacity}<br>` +
               `<b>Velocidade:</b> ${speed}<br>` +
+              `<b>Autonomia:</b> ${autonomy}<br>` +
+              `<b>Consumo:</b> ${consumption}<br>` +
               `<b>Pedido:</b> ${req}`
           };
         }
@@ -178,10 +200,17 @@
 
     const requestsTableBody = document.getElementById('requests-table-body');
     const requestsEmpty = document.getElementById('requests-empty');
+    const fleetTableBody = document.getElementById('fleet-table-body');
+    const fleetEmpty = document.getElementById('fleet-empty');
 
     function formatElapsed(ms) {
       const total = Math.max(0, Math.round(ms / 1000));
       return total.toFixed(1);
+    }
+
+    function formatNumber(value, decimals) {
+      if (value == null || Number.isNaN(value)) return '—';
+      return Number(value).toFixed(decimals);
     }
 
     function formatTime(ts) {
@@ -241,12 +270,81 @@
       renderRequestsTable(rows);
     }
 
+    function renderFleetTable(rows) {
+      if (!fleetTableBody || !fleetEmpty) return;
+      fleetTableBody.innerHTML = '';
+      if (!rows.length) {
+        fleetEmpty.style.display = 'block';
+        return;
+      }
+      fleetEmpty.style.display = 'none';
+      rows.forEach(row => {
+        const tr = document.createElement('tr');
+        tr.innerHTML =
+          `<td>${row.id}</td>` +
+          `<td>${row.type}</td>` +
+          `<td>${row.capacity}</td>` +
+          `<td>${row.speed}</td>` +
+          `<td>${row.autonomy}</td>` +
+          `<td>${row.consumption}</td>` +
+          `<td>${row.request}</td>` +
+          `<td>${row.location}</td>`;
+        fleetTableBody.appendChild(tr);
+      });
+    }
+
+    let lastFleetTableUpdate = 0;
+    function refreshFleetTable(force) {
+      const now = Date.now();
+      if (!force && now - lastFleetTableUpdate < 1000) return;
+      lastFleetTableUpdate = now;
+      const rows = fleet.map(taxi => ({
+        id: taxi.id || '—',
+        type: taxi.type || '—',
+        capacity: taxi.capacity != null ? taxi.capacity : '—',
+        speed: taxi.current_speed_kph != null ? `${formatNumber(taxi.current_speed_kph, 1)} km/h` : '—',
+        autonomy: taxi.current_autonomy != null ? formatNumber(taxi.current_autonomy, 2) : '—',
+        consumption: taxi.consumption != null ? formatNumber(taxi.consumption, 3) : '—',
+        request: taxi.request_id || '—',
+        location: (taxi.lat != null && taxi.lon != null)
+          ? `${formatNumber(taxi.lat, 5)}, ${formatNumber(taxi.lon, 5)}`
+          : '—'
+      }));
+      renderFleetTable(rows);
+    }
+
     fleet.forEach(v => {
       if (!v.request_id) v.request_id = null;
       if (typeof v.occupied !== 'boolean') v.occupied = false;
       if (v.capacity == null) v.capacity = null;
       if (v.current_speed_kph == null) v.current_speed_kph = null;
+      const staticInfo = fleetStatic[v.id] || {};
+      if (staticInfo.base_consumption == null) {
+        staticInfo.base_consumption = (v.type === 'elétrico' || v.type === 'electric') ? 0.18 : 0.09;
+      }
+      if (staticInfo.consumption_cost == null) {
+        staticInfo.consumption_cost = (v.type === 'elétrico' || v.type === 'electric') ? 0.12 : 0.25;
+      }
+      if (staticInfo.autonomy_max == null) {
+        staticInfo.autonomy_max = (v.type === 'elétrico' || v.type === 'electric') ? 60 : 50;
+      }
+      if (staticInfo.initial_autonomy == null) {
+        staticInfo.initial_autonomy = staticInfo.autonomy_max;
+      }
+      fleetStatic[v.id] = staticInfo;
+      if (v.current_autonomy == null) {
+        v.current_autonomy = staticInfo.initial_autonomy;
+      }
+      if (v.consumption == null) {
+        v.consumption = staticInfo.base_consumption;
+      }
+      if (v.prev_speed_kph == null) {
+        v.prev_speed_kph = v.current_speed_kph || 0;
+      }
     });
+
+    const SIM_CONSUMPTION_SCALE = 35;
+    const GLOBAL_CONSUMPTION_MULT = consumptionMult;
 
     let requests = [];
     let requestIndex = {};
@@ -298,6 +396,12 @@
         occupied: Boolean(v.occupied),
         request_id: v.request_id,
         current_speed_kph: v.current_speed_kph,
+        current_autonomy: v.current_autonomy != null
+          ? v.current_autonomy
+          : ((fleetStatic[v.id] || {}).initial_autonomy ?? (fleetStatic[v.id] || {}).autonomy_max ?? null),
+        consumption: v.consumption != null
+          ? v.consumption
+          : ((fleetStatic[v.id] || {}).base_consumption ?? null),
         lon: v.lon,
         lat: v.lat,
         current: v.current,
@@ -435,7 +539,9 @@
 
     scheduleNextRequest();
     refreshRequestsTable();
-    setInterval(refreshRequestsTable, 2000);
+    setInterval(refreshRequestsTable, 1000);
+    refreshFleetTable(true);
+    setInterval(refreshFleetTable, 1000);
 
     const edgesLayer = new deck.PathLayer({
       id: 'edges',
@@ -656,6 +762,9 @@
       const delta = lengthM > 0 ? (speedMps * dt) / lengthM : 0;
       vehicle.progress += delta;
 
+      const distanceKm = (vehicle.current_speed_kph * dt) / 3600.0;
+      updateEnergy(vehicle, distanceKm);
+
       while (vehicle.target && vehicle.progress >= 1) {
         vehicle.previous = vehicle.current;
         vehicle.current = vehicle.target;
@@ -674,6 +783,40 @@
         vehicle.lon = nextStart.lon;
         vehicle.lat = nextStart.lat;
       }
+    }
+
+    function updateEnergy(vehicle, distanceKm) {
+      if (!distanceKm || distanceKm <= 0) {
+        vehicle.prev_speed_kph = vehicle.current_speed_kph || vehicle.prev_speed_kph || 0;
+        return;
+      }
+      const staticInfo = fleetStatic[vehicle.id] || {};
+      let base = Number(staticInfo.base_consumption) || 0.1;
+      base *= GLOBAL_CONSUMPTION_MULT;
+      const speed = vehicle.current_speed_kph || 0;
+      const prev = vehicle.prev_speed_kph || speed;
+      const deltaSpeed = Math.abs(speed - prev);
+      let factor = 1.0;
+
+      if (vehicle.type === 'elétrico' || vehicle.type === 'electric') {
+        factor = 0.7 + Math.min(speed, 120) / 120 * 0.9;
+      } else {
+        if (speed < 20) {
+          factor += ((20 - speed) / 20) * 0.6;
+        }
+        if (speed >= 50 && speed <= 70) {
+          factor -= 0.2 * (1 - Math.abs(speed - 60) / 10);
+        }
+        factor += Math.min(deltaSpeed / 30, 1) * 0.4;
+      }
+
+      factor = Math.max(0.5, factor);
+      vehicle.consumption = base * factor;
+      const scaled = vehicle.consumption * SIM_CONSUMPTION_SCALE;
+      const fallbackAutonomy = staticInfo.initial_autonomy != null ? staticInfo.initial_autonomy : staticInfo.autonomy_max;
+      const current = vehicle.current_autonomy != null ? vehicle.current_autonomy : fallbackAutonomy;
+      vehicle.current_autonomy = Math.max(0, current - scaled * distanceKm);
+      vehicle.prev_speed_kph = speed;
     }
 
     function toRad(deg) {
@@ -761,6 +904,7 @@
       deckgl.setProps({
         layers: [edgesLayer, nodesLayer].concat(buildRequestLayers(), taxiLayers)
       });
+      refreshFleetTable(false);
     }
 
     function step(dt) {

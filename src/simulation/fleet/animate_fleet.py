@@ -13,6 +13,10 @@ class VehicleState:
     vehicle_id: str
     vehicle_type: str
     capacity: int | None
+    autonomy_max: float | None
+    initial_autonomy: float | None
+    base_consumption: float | None
+    consumption_cost: float | None
     current: str
     target: Optional[str]
     previous: Optional[str]
@@ -55,6 +59,10 @@ def create_vehicle(
     start: str,
     vtype: str,
     capacity: int | None,
+    autonomy_max: float | None,
+    initial_autonomy: float | None,
+    base_consumption: float | None,
+    consumption_cost: float | None,
     adjacency: Dict[str, List[str]],
     nodes: Dict[str, dict],
     rng: random.Random,
@@ -79,6 +87,10 @@ def create_vehicle(
         vehicle_id=vid,
         vehicle_type=vtype,
         capacity=capacity,
+        autonomy_max=autonomy_max,
+        initial_autonomy=initial_autonomy,
+        base_consumption=base_consumption,
+        consumption_cost=consumption_cost,
         current=start,
         target=target,
         previous=None,
