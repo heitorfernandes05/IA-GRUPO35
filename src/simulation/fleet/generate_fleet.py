@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List
 
-MIN_AUTONOMY_ELECTRIC = 8.0
-MIN_AUTONOMY_COMBUSTION = 8.0
+MIN_AUTONOMY_ELECTRIC = 40.0
+MIN_AUTONOMY_COMBUSTION = 35.0
 
 
 @dataclass
@@ -46,18 +46,18 @@ def generate_fleet(nodes: dict, count: int = 10) -> List[Vehicle]:
         capacity = plan[idx] if idx < len(plan) else plan[-1]
         capacity_index[vehicle_type] = idx + 1
         if vehicle_type == "elétrico":
-            autonomy_max = rng.uniform(35.0, 75.0)
+            autonomy_max = rng.uniform(200.0, 250.0)
             min_autonomy = MIN_AUTONOMY_ELECTRIC
             base_consumption = rng.uniform(0.3, 0.5)
             consumption_cost = rng.uniform(0.08, 0.16)
         else:
-            autonomy_max = rng.uniform(35.0, 60.0)
+            autonomy_max = rng.uniform(250.0, 300.0)
             min_autonomy = MIN_AUTONOMY_COMBUSTION
             base_consumption = rng.uniform(0.14, 0.24)
             consumption_cost = rng.uniform(0.18, 0.35)
 
         if rng.random() < 0.4:
-            initial_autonomy = rng.uniform(min_autonomy, min_autonomy + 0.2 * (autonomy_max - min_autonomy))
+            initial_autonomy = rng.uniform(min_autonomy + 0.1 * (autonomy_max - min_autonomy), min_autonomy + 0.9 * (autonomy_max - min_autonomy))
         else:
             initial_autonomy = rng.uniform(min_autonomy, autonomy_max)
         fleet.append(

@@ -142,6 +142,8 @@ def main() -> None:
         ("Táxi elétrico (ocupado)", "src/simulation/images/electric_car_full.png"),
         ("Táxi combustão (livre)", "src/simulation/images/combustion_car.png"),
         ("Táxi combustão (ocupado)", "src/simulation/images/combustion_car_full.png"),
+        ("Posto de combustível", "src/simulation/images/gas_station.png"),
+        ("Posto de recarga", "src/simulation/images/charge_station.png"),
         ("Ponto de recolha", "src/simulation/images/pick-up_inactive.png"),
         ("Pedido ativo (pick-up)", "src/simulation/images/pick-up_active.png"),
         ("Pedido premium (pick-up)", "src/simulation/images/pick-up_active_premium.png"),
@@ -165,7 +167,7 @@ def main() -> None:
     total_fleet = max(1, len(fleet_data))
     taxi_count = st.sidebar.slider("Número de táxis", 1, total_fleet, min(20, total_fleet))
     speed_mult = st.sidebar.slider("Multiplicador de velocidade", 0.1, 3.0, 1.0)
-    consumption_mult = st.sidebar.slider("Multiplicador de consumo", 0.5, 3.0, 1.5)
+    consumption_mult = st.sidebar.slider("Multiplicador de consumo", 0.5, 3.0, 1.0)
     st.sidebar.markdown("### Pedidos")
     min_interval = st.sidebar.slider("Intervalo mínimo (s)", 1, 60, 10)
     max_interval = st.sidebar.slider("Intervalo máximo (s)", 5, 60, 30)
@@ -287,6 +289,12 @@ def main() -> None:
         write_request_candidates("data/request_candidates.json", candidates, nodes)
         st.session_state.request_candidates_written = True
 
+    fuel_stations_path = Path("data/fuel_stations.json")
+    if fuel_stations_path.exists():
+        fuel_stations = json.loads(fuel_stations_path.read_text())
+    else:
+        fuel_stations = []
+
     if "traffic_writer_started" not in st.session_state:
         start_traffic_writer(str(graph_path), output_path="data/traffic_state.json")
         st.session_state.traffic_writer_started = True
@@ -324,12 +332,15 @@ def main() -> None:
             "combustion": encode_icon("src/simulation/images/combustion_car.png"),
             "electric_full": encode_icon("src/simulation/images/electric_car_full.png"),
             "combustion_full": encode_icon("src/simulation/images/combustion_car_full.png"),
+            "gas_station": encode_icon("src/simulation/images/gas_station.png"),
+            "charge_station": encode_icon("src/simulation/images/charge_station.png"),
             "pickup_active": encode_icon("src/simulation/images/pick-up_active.png"),
             "pickup_active_premium": encode_icon("src/simulation/images/pick-up_active_premium.png"),
             "pickup_inactive": encode_icon("src/simulation/images/pick-up_inactive.png"),
             "dropoff_active": encode_icon("src/simulation/images/drop-off_active.png"),
             "dropoff_active_premium": encode_icon("src/simulation/images/drop-off_active_premium.png"),
         },
+        "fuel_stations": fuel_stations,
     }
 
     # Encode entire payload safely as base64 so it cannot break <script>
@@ -348,11 +359,11 @@ def main() -> None:
   <script src="https://unpkg.com/deck.gl@8.9.0/dist.min.js"></script>
   <style>
     body { margin: 0; background: #0b0b0b; }
-    #layout { display: flex; flex-direction: column; height: 100vh; }
-    #deck-container { flex: 1 1 auto; position: relative; min-height: 520px; }
+    #layout { display: flex; flex-direction: column; height: auto; gap: 16px; }
+    #deck-container { flex: 0 0 auto; position: relative; min-height: 520px; }
     #requests-panel {
       border-top: 1px solid #1f2937;
-      padding: 12px 16px;
+      padding: 16px 16px 12px;
       color: #e5e7eb;
       background: #0b0b0b;
       font-family: system-ui, -apple-system, sans-serif;
@@ -366,7 +377,7 @@ def main() -> None:
       max-height: 260px;
       overflow-y: auto;
       padding-right: 4px;
-      margin: 20px 0;
+      margin: 0 0 12px;
     }
     #requests-title { font-weight: 600; margin-bottom: 8px; }
     #fleet-title { font-weight: 600; margin: 18px 0 8px; }
@@ -429,7 +440,7 @@ def main() -> None:
 """ % {"js_b64": js_b64}
 
 
-    html(html_template, height=1000, scrolling=False)
+    html(html_template, height=1200, scrolling=False)
 
 
 if __name__ == "__main__":

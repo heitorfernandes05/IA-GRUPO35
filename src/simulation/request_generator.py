@@ -211,9 +211,14 @@ def _start_state_server(output_path: str, endpoint: str, start_port: int = 8766)
                 content = output.read_text(encoding="utf-8")
                 self._set_headers(200)
                 self.wfile.write(content.encode("utf-8"))
+            except (BrokenPipeError, ConnectionResetError):
+                return
             except OSError:
-                self._set_headers(500)
-                self.wfile.write(b'{"status":"error"}')
+                try:
+                    self._set_headers(500)
+                    self.wfile.write(b'{"status":"error"}')
+                except (BrokenPipeError, ConnectionResetError):
+                    return
 
         def do_POST(self) -> None:  # noqa: N802
             if self.path != endpoint:
@@ -230,9 +235,14 @@ def _start_state_server(output_path: str, endpoint: str, start_port: int = 8766)
                     output.write_bytes(body)
                 self._set_headers(200)
                 self.wfile.write(b'{"status":"ok"}')
+            except (BrokenPipeError, ConnectionResetError):
+                return
             except OSError:
-                self._set_headers(500)
-                self.wfile.write(b'{"status":"error"}')
+                try:
+                    self._set_headers(500)
+                    self.wfile.write(b'{"status":"error"}')
+                except (BrokenPipeError, ConnectionResetError):
+                    return
 
         def log_message(self, _format: str, *_args) -> None:
             return
