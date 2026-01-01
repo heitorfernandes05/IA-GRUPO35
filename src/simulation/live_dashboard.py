@@ -136,15 +136,6 @@ def main() -> None:
     st.title("🚕 TaxiGreen Braga")
 
     # Sidebar
-    graph_path_str = st.sidebar.text_input("Graph JSON", "data/filtered_graph.json")
-    fleet_path_str = st.sidebar.text_input("Fleet JSON", "data/fleet_demo.json")
-    speed_mult = st.sidebar.slider("Multiplicador de velocidade", 0.1, 3.0, 1.0)
-    running = st.sidebar.checkbox("Animar", True)
-    st.sidebar.markdown("### Pedidos")
-    min_interval = st.sidebar.slider("Intervalo mínimo (s)", 1, 60, 10)
-    max_interval = st.sidebar.slider("Intervalo máximo (s)", 5, 60, 30)
-    expiry_seconds = st.sidebar.slider("Expiração (s)", 30, 900, 300)
-    max_active = st.sidebar.slider("Máx. pedidos ativos", 2, 200, 40)
     st.sidebar.markdown("### Legenda")
     legend_items = [
         ("Táxi elétrico (livre)", "src/simulation/images/electric_car.png"),
@@ -168,9 +159,23 @@ def main() -> None:
             ),
             unsafe_allow_html=True,
         )
+    st.sidebar.markdown("### Táxis")
+    fleet_path = Path("data/fleet_demo.json")
+    fleet_data = load_fleet(str(fleet_path))
+    total_fleet = max(1, len(fleet_data))
+    taxi_count = st.sidebar.slider("Número de táxis", 1, total_fleet, min(20, total_fleet))
+    speed_mult = st.sidebar.slider("Multiplicador de velocidade", 0.1, 3.0, 1.0)
+    consumption_mult = st.sidebar.slider("Multiplicador de consumo", 0.5, 3.0, 1.5)
+    st.sidebar.markdown("### Pedidos")
+    min_interval = st.sidebar.slider("Intervalo mínimo (s)", 1, 60, 10)
+    max_interval = st.sidebar.slider("Intervalo máximo (s)", 5, 60, 30)
+    expiry_seconds = st.sidebar.slider("Expiração (s)", 30, 900, 300)
+    max_active = st.sidebar.slider("Máx. pedidos ativos", 2, 200, 40)
+    running = st.sidebar.checkbox("Animar", True)
 
-    graph_path = Path(graph_path_str).expanduser()
-    fleet_path = Path(fleet_path_str).expanduser() if fleet_path_str.strip() else None
+    graph_path = Path("data/filtered_graph.json")
+    if not fleet_data:
+        fleet_data = load_fleet(str(fleet_path))
 
     # Load graph
     nodes, edges, adjacency, adjacency_undirected, center = load_graph(str(graph_path))
@@ -180,13 +185,31 @@ def main() -> None:
         rng = random.Random(42)
         vehicles: List[VehicleState] = []
 
-        for vdata in load_fleet(str(fleet_path) if fleet_path else None):
+        for vdata in fleet_data:
             vid = str(vdata.get("vehicle_id"))
             start = str(vdata.get("location_id"))
             vtype = vdata.get("vehicle_type", "unknown")
             capacity = vdata.get("capacity")
+            autonomy_max = vdata.get("autonomy_max")
+            initial_autonomy = vdata.get("initial_autonomy")
+            if initial_autonomy is None:
+                initial_autonomy = vdata.get("autonomy_current")
+            base_consumption = vdata.get("base_consumption")
+            consumption_cost = vdata.get("consumption_cost", vdata.get("cost_per_km"))
             vehicles.append(
-                create_vehicle(vid, start, vtype, capacity, adjacency, nodes, rng)
+                create_vehicle(
+                    vid,
+                    start,
+                    vtype,
+                    capacity,
+                    autonomy_max,
+                    initial_autonomy,
+                    base_consumption,
+                    consumption_cost,
+                    adjacency,
+                    nodes,
+                    rng,
+                )
             )
 
         st.session_state.vehicles = vehicles
@@ -230,11 +253,17 @@ def main() -> None:
     edge_payload = edges
     adjacency_payload = adjacency
 
+    vehicle_source = vehicles[:taxi_count]
+
     vehicle_payload = [
         {
             "id": v.vehicle_id,
             "type": v.vehicle_type,
             "capacity": v.capacity,
+            "autonomy_max": v.autonomy_max,
+            "initial_autonomy": v.initial_autonomy,
+            "base_consumption": v.base_consumption,
+            "consumption_cost": v.consumption_cost,
             "occupied": False,
             "request_id": None,
             "current": v.current,
@@ -245,7 +274,7 @@ def main() -> None:
             "lon": v.lon,
             "lat": v.lat,
         }
-        for v in vehicles
+        for v in vehicle_source
     ]
 
     candidates = _build_request_candidates(nodes, adjacency_undirected, rng)
@@ -279,6 +308,7 @@ def main() -> None:
         "center": {"lon": center[0], "lat": center[1]},
         "running": running,
         "speed": speed_mult,
+        "consumption_mult": consumption_mult,
         "request_candidates": candidate_payload,
         "fleet_port": fleet_port,
         "requests_port": requests_port,
@@ -332,17 +362,47 @@ def main() -> None:
       overflow-y: auto;
       padding-right: 4px;
     }
+    #fleet-table-wrapper {
+      max-height: 260px;
+      overflow-y: auto;
+      padding-right: 4px;
+      margin: 20px 0;
+    }
     #requests-title { font-weight: 600; margin-bottom: 8px; }
+    #fleet-title { font-weight: 600; margin: 18px 0 8px; }
     #requests-table { width: 100%%; border-collapse: collapse; font-size: 14px; }
+    #fleet-table { width: 100%%; border-collapse: collapse; font-size: 14px; }
     #requests-table thead tr { border-bottom: 1px solid #2f2f2f; text-align: left; }
+    #fleet-table thead tr { border-bottom: 1px solid #2f2f2f; text-align: left; }
     #requests-table th, #requests-table td { padding: 6px 8px; }
+    #fleet-table th, #fleet-table td { padding: 6px 8px; }
     #requests-empty { opacity: 0.7; margin-top: 6px; }
+    #fleet-empty { opacity: 0.7; margin-top: 6px; margin-bottom: 8px; }
   </style>
 </head>
 <body>
   <div id="layout">
     <div id="deck-container"></div>
     <div id="requests-panel">
+      <div id="fleet-title">Táxis ativos</div>
+      <div id="fleet-table-wrapper">
+        <table id="fleet-table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Tipo</th>
+              <th>Capacidade</th>
+              <th>Velocidade</th>
+              <th>Autonomia</th>
+              <th>Consumo</th>
+              <th>Pedido</th>
+              <th>Lat/Lon</th>
+            </tr>
+          </thead>
+          <tbody id="fleet-table-body"></tbody>
+        </table>
+        <div id="fleet-empty">Sem táxis ativos.</div>
+      </div>
       <div id="requests-title">Pedidos ativos</div>
       <div id="requests-table-wrapper">
         <table id="requests-table">
