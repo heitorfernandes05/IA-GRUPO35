@@ -2,6 +2,8 @@ from __future__ import annotations
 import json
 import random
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -24,6 +26,7 @@ from src.simulation.request_generator import (
     write_request_candidates,
 )
 from src.simulation.traffic_simulation import start_traffic_writer
+from scripts.assignment_loop import assignment_loop_thread
 
 
 # =========================================================
@@ -166,6 +169,10 @@ def main() -> None:
     taxi_count = st.sidebar.slider("Número de táxis", 1, total_fleet, min(20, total_fleet))
     speed_mult = st.sidebar.slider("Multiplicador de velocidade", 0.1, 3.0, 1.0)
     consumption_mult = st.sidebar.slider("Multiplicador de consumo", 0.5, 3.0, 1.5)
+    st.sidebar.markdown("### Atribuição automática (greedy)")
+    auto_assign = st.sidebar.checkbox("Ativar atribuição automática", True)
+    assign_speed = st.sidebar.slider("Velocidade média (km/h) para ETA", 10, 80, 30)
+    assign_interval = st.sidebar.slider("Intervalo da atribuição (s)", 0.5, 5.0, 1.5)
     st.sidebar.markdown("### Pedidos")
     min_interval = st.sidebar.slider("Intervalo mínimo (s)", 1, 60, 10)
     max_interval = st.sidebar.slider("Intervalo máximo (s)", 5, 60, 30)
@@ -217,6 +224,45 @@ def main() -> None:
 
     vehicles: List[VehicleState] = st.session_state.vehicles
     rng: random.Random = st.session_state.rng  # noqa: F841
+
+    # Start/stop assignment thread
+    if "assign_thread" not in st.session_state:
+        st.session_state.assign_thread = None
+        st.session_state.assign_stop = None
+
+    def _ensure_assignment_thread():
+        if st.session_state.assign_thread and st.session_state.assign_thread.is_alive():
+            return
+        stop_event = threading.Event()
+        thread = threading.Thread(
+            target=assignment_loop_thread,
+            args=(
+                graph_path,
+                Path("data/fleet_state.json"),
+                Path("data/requests_state.json"),
+                float(assign_speed),
+                float(assign_interval),
+                stop_event,
+            ),
+            daemon=True,
+        )
+        thread.start()
+        st.session_state.assign_thread = thread
+        st.session_state.assign_stop = stop_event
+
+    def _stop_assignment_thread():
+        if st.session_state.assign_stop:
+            st.session_state.assign_stop.set()
+        thread = st.session_state.assign_thread
+        if thread and thread.is_alive():
+            thread.join(timeout=0.2)
+        st.session_state.assign_thread = None
+        st.session_state.assign_stop = None
+
+    if auto_assign:
+        _ensure_assignment_thread()
+    else:
+        _stop_assignment_thread()
 
     # Colours by region
     region_palette = [
@@ -276,6 +322,12 @@ def main() -> None:
         }
         for v in vehicle_source
     ]
+
+    # Seed fleet state file with current selection so the assignment loop/JS sync use the same count.
+    fleet_state_path = Path("data/fleet_state.json")
+    fleet_state_path.write_text(
+        json.dumps({"timestamp": int(time.time() * 1000), "vehicles": vehicle_payload}, indent=2)
+    )
 
     candidates = _build_request_candidates(nodes, adjacency_undirected, rng)
     candidate_payload = [
@@ -358,12 +410,12 @@ def main() -> None:
       font-family: system-ui, -apple-system, sans-serif;
     }
     #requests-table-wrapper {
-      max-height: 260px;
+      max-height: 200px;
       overflow-y: auto;
       padding-right: 4px;
     }
     #fleet-table-wrapper {
-      max-height: 260px;
+      max-height: 200px;
       overflow-y: auto;
       padding-right: 4px;
       margin: 20px 0;
@@ -391,6 +443,7 @@ def main() -> None:
             <tr>
               <th>ID</th>
               <th>Tipo</th>
+              <th>Estado</th>
               <th>Capacidade</th>
               <th>Velocidade</th>
               <th>Autonomia</th>

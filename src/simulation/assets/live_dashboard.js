@@ -202,6 +202,7 @@
     const requestsEmpty = document.getElementById('requests-empty');
     const fleetTableBody = document.getElementById('fleet-table-body');
     const fleetEmpty = document.getElementById('fleet-empty');
+    let lastFleetTimestamp = 0;
 
     function formatElapsed(ms) {
       const total = Math.max(0, Math.round(ms / 1000));
@@ -243,8 +244,7 @@
     function refreshRequestsTable() {
       const now = Date.now();
       const rows = requests
-        .filter(req => req.status === 'pending' || req.status === 'ongoing')
-        .filter(req => !activeNodes.size || activeNodes.has(req.pickup) || activeNodes.has(req.dropoff))
+        .filter(req => req.status === 'pending' || req.status === 'ongoing' || req.status === 'assigned')
         .map(req => {
           const elapsed = req.status === 'ongoing' && req.pickup_at
             ? now - req.pickup_at
@@ -283,6 +283,7 @@
         tr.innerHTML =
           `<td>${row.id}</td>` +
           `<td>${row.type}</td>` +
+          `<td>${row.state}</td>` +
           `<td>${row.capacity}</td>` +
           `<td>${row.speed}</td>` +
           `<td>${row.autonomy}</td>` +
@@ -298,20 +299,160 @@
       const now = Date.now();
       if (!force && now - lastFleetTableUpdate < 1000) return;
       lastFleetTableUpdate = now;
-      const rows = fleet.map(taxi => ({
-        id: taxi.id || '—',
-        type: taxi.type || '—',
-        capacity: taxi.capacity != null ? taxi.capacity : '—',
-        speed: taxi.current_speed_kph != null ? `${formatNumber(taxi.current_speed_kph, 1)} km/h` : '—',
-        autonomy: taxi.current_autonomy != null ? formatNumber(taxi.current_autonomy, 2) : '—',
-        consumption: taxi.consumption != null ? formatNumber(taxi.consumption, 3) : '—',
-        request: taxi.request_id || '—',
-        location: (taxi.lat != null && taxi.lon != null)
-          ? `${formatNumber(taxi.lat, 5)}, ${formatNumber(taxi.lon, 5)}`
-          : '—'
-      }));
+      const rows = fleet.map(taxi => {
+        const stateRaw = taxi.state || (taxi.occupied ? 'occupied' : (taxi.request_id ? 'assigned' : 'idle'));
+        const reqId = taxi.request_id || null;
+        let stateLabel = stateRaw;
+        if (stateRaw === 'assigned' && reqId) {
+          stateLabel = `assigned (${reqId})`;
+        } else if (stateRaw === 'occupied' && reqId) {
+          stateLabel = `occupied (${reqId})`;
+        }
+        return {
+          id: taxi.id || '—',
+          type: taxi.type || '—',
+          state: stateLabel,
+          capacity: taxi.capacity != null ? taxi.capacity : '—',
+          speed: taxi.current_speed_kph != null ? `${formatNumber(taxi.current_speed_kph, 1)} km/h` : '—',
+          autonomy: taxi.current_autonomy != null ? formatNumber(taxi.current_autonomy, 2) : '—',
+          consumption: taxi.consumption != null ? formatNumber(taxi.consumption, 3) : '—',
+          request: reqId || '—',
+          location: (taxi.lat != null && taxi.lon != null)
+            ? `${formatNumber(taxi.lat, 5)}, ${formatNumber(taxi.lon, 5)}`
+            : '—'
+        };
+      });
       renderFleetTable(rows);
     }
+
+    function syncActiveNodesFromRequests() {
+      activeNodes = new Set();
+      Object.keys(requestState).forEach(id => {
+        requestState[id].active = false;
+        requestState[id].request_id = null;
+        requestState[id].type = null;
+        requestState[id].priority = null;
+        requestState[id].created_at = null;
+      });
+      requests.forEach(req => {
+        updateRequestStatus(req);
+        if (req.status === 'expired' || req.status === 'completed') return;
+        const priority = req.priority || 'normal';
+        if (!req.pickup_done) {
+          const st = requestState[req.pickup];
+          if (st) {
+            st.active = true;
+            st.request_id = req.request_id;
+            st.type = 'pick-up';
+            st.priority = priority;
+            st.created_at = req.created_at;
+            activeNodes.add(req.pickup);
+          }
+        }
+        if (!req.dropoff_done && req.status !== 'pending') {
+          const st = requestState[req.dropoff];
+          if (st) {
+            st.active = true;
+            st.request_id = req.request_id;
+            st.type = 'drop off';
+            st.priority = priority;
+            st.created_at = req.created_at;
+            activeNodes.add(req.dropoff);
+          }
+        }
+      });
+    }
+
+    function syncStateFromServer() {
+      fetch(requestsEndpoint)
+        .then(resp => resp.ok ? resp.json() : null)
+        .then(data => {
+          if (!data || !Array.isArray(data.requests)) return;
+          requests = data.requests;
+          requestIndex = {};
+          requests.forEach(r => { requestIndex[r.request_id] = r; });
+          syncActiveNodesFromRequests();
+          refreshRequestsTable();
+        })
+        .catch(function() { return; });
+
+      fetch(fleetEndpoint)
+        .then(resp => resp.ok ? resp.json() : null)
+        .then(data => {
+          if (!data || !Array.isArray(data.vehicles)) return;
+          const ts = Number(data.timestamp) || 0;
+          if (ts && ts <= lastFleetTimestamp) {
+            return;
+          }
+          lastFleetTimestamp = ts || lastFleetTimestamp;
+          const fleetById = new Map();
+          fleet.forEach(f => fleetById.set(f.id, f));
+          const merged = [];
+          data.vehicles.forEach(v => {
+            const existing = fleetById.get(v.id);
+            const base = existing ? Object.assign({}, existing) : {};
+            const prevRoute = existing ? existing.route || [] : [];
+            base.id = v.id;
+            base.type = v.type;
+            base.capacity = v.capacity;
+            base.occupied = Boolean(v.occupied);
+            base.request_id = v.request_id || null;
+            base.state = v.state || (v.occupied ? 'occupied' : (v.request_id ? 'assigned' : 'idle'));
+            base.route = v.route || base.route || [];
+            base.route_to_pickup = v.route_to_pickup || base.route_to_pickup || [];
+            base.route_to_dropoff = v.route_to_dropoff || base.route_to_dropoff || [];
+            base.route_phase = v.route_phase || base.route_phase || null;
+            base.route_index = v.route_index != null ? v.route_index : (base.route_index || 0);
+            base.current_speed_kph = v.current_speed_kph != null ? v.current_speed_kph : base.current_speed_kph;
+            base.current_autonomy = v.current_autonomy != null ? v.current_autonomy : base.current_autonomy;
+            base.consumption = v.consumption != null ? v.consumption : base.consumption;
+            base.speed = v.speed != null ? v.speed : base.speed;
+            const hasNewRoute = Array.isArray(v.route) && v.route.length >= 2;
+            const routeChanged = hasNewRoute && (
+              !Array.isArray(prevRoute) ||
+              prevRoute.length !== v.route.length ||
+              v.route.some((nodeId, idx) => prevRoute[idx] !== nodeId)
+            );
+            // Reset posicionamento se for um veículo novo ou recebeu rota nova.
+            if (!existing || routeChanged) {
+              if (hasNewRoute) {
+                base.current = v.route[0];
+                // choose first target different from current
+                const nextIdx = v.route.findIndex(n => n !== base.current);
+                const tgtIdx = nextIdx >= 0 ? nextIdx : 1;
+                base.target = v.route[tgtIdx] || v.route[1] || null;
+                base.route_index = 0;
+                base.progress = 0;
+                const startNode = nodeLookup[base.current];
+                const nextNode = base.target ? nodeLookup[base.target] : null;
+                if (startNode && nextNode) {
+                  base.lon = startNode.lon + (nextNode.lon - startNode.lon) * base.progress;
+                  base.lat = startNode.lat + (nextNode.lat - startNode.lat) * base.progress;
+                } else {
+                  base.lon = startNode ? startNode.lon : v.lon;
+                  base.lat = startNode ? startNode.lat : v.lat;
+                }
+              } else {
+                base.lon = v.lon != null ? v.lon : base.lon;
+                base.lat = v.lat != null ? v.lat : base.lat;
+                base.current = v.current || base.current;
+                base.target = v.target || base.target;
+                base.previous = v.previous || base.previous;
+                base.progress = v.progress != null ? v.progress : (base.progress || 0);
+              }
+            }
+            merged.push(base);
+          });
+          fleet = merged;
+          reconcileAssignments();
+          refreshFleetTable(true);
+          updateTaxiLayers();
+        })
+        .catch(function() { return; });
+    }
+
+    syncStateFromServer();
+    setInterval(syncStateFromServer, 2000);
 
     fleet.forEach(v => {
       if (!v.request_id) v.request_id = null;
@@ -395,6 +536,12 @@
         capacity: v.capacity,
         occupied: Boolean(v.occupied),
         request_id: v.request_id,
+        state: v.state || (v.occupied ? 'occupied' : (v.request_id ? 'assigned' : 'idle')),
+        route: v.route || [],
+        route_to_pickup: v.route_to_pickup || [],
+        route_to_dropoff: v.route_to_dropoff || [],
+        route_phase: v.route_phase || null,
+        route_index: v.route_index || 0,
         current_speed_kph: v.current_speed_kph,
         current_autonomy: v.current_autonomy != null
           ? v.current_autonomy
@@ -435,6 +582,8 @@
         req.completed_at = req.completed_at || Date.now();
       } else if (req.pickup_done) {
         req.status = 'ongoing';
+      } else if (req.status === 'assigned') {
+        req.status = 'assigned';
       } else {
         req.status = 'pending';
       }
@@ -500,7 +649,7 @@
       const now = Date.now();
       let changed = false;
       requests.forEach(req => {
-        if (req.status !== 'pending') return;
+        if (req.status !== 'pending' && req.status !== 'assigned') return;
         const expired = now - req.created_at >= expirySeconds * 1000;
         if (expired) {
           changed = true;
@@ -745,9 +894,31 @@
         vehicle.speed_factor = 0.8 + Math.max(0, Math.min(1, base)) * 0.6;
       }
 
-      if (!vehicle.target || !nodeLookup[vehicle.target]) {
-        vehicle.target = chooseNext(vehicle.current, vehicle.previous);
-        vehicle.progress = 0;
+      let hasRoute = Array.isArray(vehicle.route) && vehicle.route.length >= 2;
+      if (hasRoute) {
+        vehicle.route_done = false;
+        if (vehicle.route_index == null) vehicle.route_index = 0;
+        if (!vehicle.current) {
+          vehicle.current = vehicle.route[0];
+          vehicle.route_index = 0;
+        }
+        let nextIdx = vehicle.route_index + 1;
+        while (nextIdx < vehicle.route.length && vehicle.route[nextIdx] === vehicle.current) {
+          nextIdx += 1;
+        }
+        if (nextIdx >= vehicle.route.length) {
+          vehicle.route = [];
+          vehicle.target = null;
+          vehicle.route_done = true;
+        } else {
+          vehicle.target = vehicle.route[nextIdx];
+          vehicle.route_index = nextIdx - 1;
+        }
+      } else {
+        if (!vehicle.target || !nodeLookup[vehicle.target]) {
+          vehicle.target = chooseNext(vehicle.current, vehicle.previous);
+          vehicle.progress = 0;
+        }
       }
 
       const start = nodeLookup[vehicle.current];
@@ -756,10 +927,19 @@
 
       const key = `${vehicle.current}->${vehicle.target}`;
       const speedKph = edgeSpeed[key] || defaultSpeedKph;
-      const lengthM = edgeLength[key] || distanceMeters(start.lat, start.lon, end.lat, end.lon);
+      let lengthM = edgeLength[key] || distanceMeters(start.lat, start.lon, end.lat, end.lon);
+      if (!Number.isFinite(lengthM) || lengthM <= 0) {
+        lengthM = distanceMeters(start.lat, start.lon, end.lat, end.lon);
+      }
       const speedMps = (speedKph * speedMult * (vehicle.speed_factor || 1)) / 3.6;
       vehicle.current_speed_kph = speedKph * speedMult * (vehicle.speed_factor || 1);
-      const delta = lengthM > 0 ? (speedMps * dt) / lengthM : 0;
+      let delta = 0;
+      if (lengthM > 0 && speedMps > 0) {
+        delta = (speedMps * dt) / lengthM;
+      } else {
+        // avoid stalling on zero-length edges
+        delta = 1e-3;
+      }
       vehicle.progress += delta;
 
       const distanceKm = (vehicle.current_speed_kph * dt) / 3600.0;
@@ -769,8 +949,20 @@
         vehicle.previous = vehicle.current;
         vehicle.current = vehicle.target;
         vehicle.progress -= 1;
-        vehicle.target = chooseNext(vehicle.current, vehicle.previous);
-        if (!vehicle.target || !nodeLookup[vehicle.target]) break;
+        hasRoute = Array.isArray(vehicle.route) && vehicle.route.length >= 2;
+        if (hasRoute) {
+          vehicle.route_index = Math.min(vehicle.route_index + 1, vehicle.route.length - 1);
+          if (vehicle.route_index >= vehicle.route.length - 1) {
+            vehicle.route = [];
+            vehicle.target = null;
+            vehicle.route_done = true;
+          } else {
+            vehicle.target = vehicle.route[vehicle.route_index + 1];
+          }
+        } else {
+          vehicle.target = chooseNext(vehicle.current, vehicle.previous);
+          if (!vehicle.target || !nodeLookup[vehicle.target]) break;
+        }
       }
 
       const nextStart = nodeLookup[vehicle.current];
@@ -833,69 +1025,75 @@
     }
 
     function handleTaxiRequests() {
-      const activePickup = [];
-      const activeDropoff = [];
-      Object.keys(requestState).forEach(nodeId => {
-        const state = requestState[nodeId];
-        if (!state || !state.active) return;
-        if (state.type === 'pick-up') {
-          activePickup.push(nodeId);
-        } else if (state.type === 'drop off') {
-          activeDropoff.push(nodeId);
-        }
-      });
-
       fleet.forEach(taxi => {
-        if (!taxi.request_id) {
-          for (let i = 0; i < activePickup.length; i++) {
-            const nodeId = activePickup[i];
-            const node = nodeLookup[nodeId];
-            if (!node) continue;
-            if (distanceMeters(taxi.lat, taxi.lon, node.lat, node.lon) <= pickupRadiusMeters) {
-              const reqId = requestState[nodeId].request_id;
-              if (!reqId || !requestIndex[reqId]) break;
-              taxi.request_id = reqId;
-              taxi.occupied = true;
-              requestState[nodeId].active = false;
-              requestState[nodeId].request_id = null;
-              requestState[nodeId].type = null;
-              requestState[nodeId].priority = null;
-              requestState[nodeId].created_at = null;
-              activeNodes.delete(nodeId);
-              requestIndex[reqId].pickup_done = true;
-              requestIndex[reqId].pickup_at = requestIndex[reqId].pickup_at || Date.now();
-              updateRequestStatus(requestIndex[reqId]);
-              persistRequests(true);
-              break;
-            }
+        const req = taxi.request_id ? requestIndex[taxi.request_id] : null;
+        if (!req) {
+          // Pedido desapareceu/expirou; liberta o táxi e limpa rota pendente.
+          taxi.state = 'idle';
+          taxi.occupied = false;
+          taxi.route = [];
+          taxi.route_phase = null;
+          taxi.request_id = null;
+          return;
+        }
+        const pickupNode = nodeLookup[req.pickup];
+        const dropoffNode = nodeLookup[req.dropoff];
+        if (!pickupNode || !dropoffNode) return;
+
+        if (taxi.route_done && taxi.route_phase === 'pickup') {
+          taxi.route_done = false;
+          taxi.route = taxi.route_to_dropoff || [];
+          taxi.route_index = 0;
+          taxi.route_phase = 'dropoff';
+          taxi.state = 'occupied';
+          taxi.occupied = true;
+          if (taxi.route.length >= 2) {
+            taxi.current = taxi.route[0];
+            taxi.target = taxi.route[1];
+            taxi.progress = 0;
           }
-        } else {
-          const req = requestIndex[taxi.request_id];
-          if (!req) {
-            taxi.request_id = null;
-            taxi.occupied = false;
-            return;
-          }
-          const nodeId = req.dropoff;
-          const state = requestState[nodeId];
-          if (!state || !state.active || state.type !== 'drop off') return;
-          const node = nodeLookup[nodeId];
-          if (!node) return;
-          if (distanceMeters(taxi.lat, taxi.lon, node.lat, node.lon) <= pickupRadiusMeters) {
-            requestState[nodeId].active = false;
-            requestState[nodeId].request_id = null;
-            requestState[nodeId].type = null;
-            requestState[nodeId].priority = null;
-            requestState[nodeId].created_at = null;
-            activeNodes.delete(nodeId);
-            taxi.request_id = null;
-            taxi.occupied = false;
-            req.dropoff_done = true;
-            updateRequestStatus(req);
-            persistRequests(true);
-          }
+          req.pickup_done = true;
+          req.pickup_at = req.pickup_at || Date.now();
+          updateRequestStatus(req);
+          persistRequests(true);
+          persistFleet(true);
+          return;
+        }
+
+        if (taxi.route_done && taxi.route_phase === 'dropoff') {
+          taxi.route_done = false;
+          taxi.route = [];
+          taxi.route_phase = null;
+          taxi.state = 'idle';
+          taxi.occupied = false;
+          taxi.request_id = null;
+          req.dropoff_done = true;
+          updateRequestStatus(req);
+          persistRequests(true);
+          persistFleet(true);
+          return;
         }
       });
+    }
+
+    function reconcileAssignments() {
+      const assignedIds = new Set(
+        fleet
+          .map(v => v.request_id)
+          .filter(Boolean)
+      );
+      let changed = false;
+      requests.forEach(req => {
+        if (req.status === 'assigned' && !assignedIds.has(req.request_id)) {
+          req.status = 'pending';
+          req.assigned_to = null;
+          updateRequestStatus(req);
+          changed = true;
+        }
+      });
+      if (changed) {
+        persistRequests(true);
+      }
     }
 
     function updateTaxiLayers() {

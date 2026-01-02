@@ -7,12 +7,17 @@ import json
 from pathlib import Path
 from typing import List
 
-from src.greedy_assignment import Request, Taxi, greedy_assign_requests
+from src.greedy_assignment import (
+    Request,
+    Taxi,
+    build_directed_graph,
+    greedy_assign_requests,
+)
 
 
 def _load_nodes(path: Path) -> dict:
     data = json.loads(path.read_text())
-    return {str(n["id"]): n for n in data.get("nodes", [])}
+    return {str(n["id"]): n for n in data.get("nodes", [])}, data.get("edges", [])
 
 
 def _load_fleet(path: Path) -> List[Taxi]:
@@ -73,11 +78,14 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    nodes = _load_nodes(args.graph)
+    nodes, edges = _load_nodes(args.graph)
+    graph = build_directed_graph(nodes, edges)
     fleet = _load_fleet(args.fleet_state)
     requests = _load_requests(args.requests_state, only_pending=not args.include_ongoing)
 
-    assignments = greedy_assign_requests(fleet, requests, nodes, avg_speed_kph=args.avg_speed)
+    assignments = greedy_assign_requests(
+        fleet, requests, nodes, avg_speed_kph=args.avg_speed, graph=graph
+    )
 
     if not assignments:
         print("Nenhuma atribuição encontrada.")

@@ -12,7 +12,10 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Dict, Iterable, List, Optional, Tuple
+
+import networkx as nx
 
 # --------------------------------------------------------------------------- #
 # Data models                                                                 #
@@ -90,6 +93,50 @@ def _distance_km(nodes: Dict[str, dict], src: str, dst: str) -> Optional[float]:
     return _haversine_km(a, b)
 
 
+def build_directed_graph(nodes: Dict[str, dict], edges: Iterable[dict]) -> nx.DiGraph:
+    """Build a directed graph with length weights; tolerates missing fields."""
+    g = nx.DiGraph()
+    for nid in nodes:
+        g.add_node(str(nid))
+    for edge in edges:
+        src = str(edge.get("source"))
+        tgt = str(edge.get("target"))
+        if src not in nodes or tgt not in nodes:
+            continue
+        length = edge.get("length_km")
+        if length is None and edge.get("length") is not None:
+            try:
+                length = float(edge["length"]) / 1000.0
+            except (TypeError, ValueError):
+                length = None
+        if length is None:
+            length = _distance_km(nodes, src, tgt)
+        try:
+            g.add_edge(src, tgt, length_km=float(length))
+        except (TypeError, ValueError):
+            continue
+    return g
+
+
+def _shortest_path_km(
+    graph: Optional[nx.DiGraph],
+    nodes: Dict[str, dict],
+    src: str,
+    dst: str,
+) -> Optional[float]:
+    if graph is None:
+        return _distance_km(nodes, src, dst)
+
+    @lru_cache(maxsize=4096)
+    def _cached(u: str, v: str) -> Optional[float]:
+        try:
+            return nx.shortest_path_length(graph, u, v, weight="length_km")
+        except (nx.NetworkXNoPath, nx.NodeNotFound):
+            return None
+
+    return _cached(str(src), str(dst))
+
+
 def _priority_rank(priority: str) -> int:
     order = {"urgent": 0, "premium": 1, "normal": 2}
     return order.get(priority, 3)
@@ -106,9 +153,10 @@ def _score_pair(
     nodes: Dict[str, dict],
     now_ms: float,
     avg_speed_kph: float,
+    graph: Optional[nx.DiGraph],
 ) -> Optional[Assignment]:
-    to_pickup = _distance_km(nodes, taxi.location_id, request.pickup_id)
-    pickup_to_drop = _distance_km(nodes, request.pickup_id, request.dropoff_id)
+    to_pickup = _shortest_path_km(graph, nodes, taxi.location_id, request.pickup_id)
+    pickup_to_drop = _shortest_path_km(graph, nodes, request.pickup_id, request.dropoff_id)
     if to_pickup is None or pickup_to_drop is None:
         return None
 
@@ -172,6 +220,7 @@ def greedy_assign_requests(
     *,
     now_ms: Optional[float] = None,
     avg_speed_kph: float = 28.0,
+    graph: Optional[nx.DiGraph] = None,
 ) -> List[Assignment]:
     """Return greedy vehicle→pedido assignments ordered by decision step.
 
@@ -181,6 +230,7 @@ def greedy_assign_requests(
         nodes: Dicionário de nós do grafo com chaves `lat` e `lon`.
         now_ms: Epoch em ms usado para calcular tempos de espera (por defeito, now()).
         avg_speed_kph: Velocidade média usada para estimar ETA até ao pick-up.
+        graph: Grafo dirigido opcional com pesos em km (respeita sentido das vias).
     """
     current_time = now_ms if now_ms is not None else time.time() * 1000.0
     available = {t.vehicle_id: t for t in taxis if not t.occupied}
@@ -194,7 +244,7 @@ def greedy_assign_requests(
         best: Optional[Assignment] = None
         best_vehicle_id: Optional[str] = None
         for vid, taxi in list(available.items()):
-            candidate = _score_pair(taxi, req, nodes, current_time, avg_speed_kph)
+            candidate = _score_pair(taxi, req, nodes, current_time, avg_speed_kph, graph)
             if candidate is None:
                 continue
             if best is None or candidate.score < best.score:

@@ -7,12 +7,20 @@ import json
 import time
 from pathlib import Path
 
-from src.greedy_assignment import Assignment, Request, Taxi, greedy_assign_requests
+from src.greedy_assignment import (
+    Assignment,
+    Request,
+    Taxi,
+    build_directed_graph,
+    greedy_assign_requests,
+)
 
 
 def _load_nodes(path: Path) -> dict:
     data = json.loads(path.read_text())
-    return {str(n["id"]): n for n in data.get("nodes", [])}
+    nodes = {str(n["id"]): n for n in data.get("nodes", [])}
+    edges = data.get("edges", [])
+    return nodes, edges
 
 
 def _load_fleet(path: Path) -> list[Taxi]:
@@ -77,11 +85,14 @@ def main() -> None:
     parser.add_argument("--avg-speed", default=28.0, type=float, help="Velocidade média (km/h) para ETA.")
     args = parser.parse_args()
 
-    nodes = _load_nodes(args.graph)
+    nodes, edges = _load_nodes(args.graph)
+    graph = build_directed_graph(nodes, edges)
     fleet = _load_fleet(args.fleet)
     requests = _build_demo_requests(fleet)
 
-    assignments = greedy_assign_requests(fleet, requests, nodes, avg_speed_kph=args.avg_speed)
+    assignments = greedy_assign_requests(
+        fleet, requests, nodes, avg_speed_kph=args.avg_speed, graph=graph
+    )
     _print_assignments(assignments)
 
 
