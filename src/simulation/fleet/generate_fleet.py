@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List
 
-MIN_AUTONOMY_ELECTRIC = 8.0
-MIN_AUTONOMY_COMBUSTION = 8.0
+MIN_AUTONOMY_ELECTRIC = 20.0
+MIN_AUTONOMY_COMBUSTION = 20.0
 
 
 @dataclass
