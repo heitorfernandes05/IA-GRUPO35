@@ -11,8 +11,10 @@ from src.greedy_assignment import (
     Assignment,
     Request,
     Taxi,
+    apply_traffic_to_graph,
     build_directed_graph,
     greedy_assign_requests,
+    load_traffic_speeds,
 )
 
 
@@ -83,10 +85,12 @@ def main() -> None:
     parser.add_argument("--graph", default="data/filtered_graph.json", type=Path)
     parser.add_argument("--fleet", default="data/fleet_demo.json", type=Path)
     parser.add_argument("--avg-speed", default=28.0, type=float, help="Velocidade média (km/h) para ETA.")
+    parser.add_argument("--traffic", default="data/traffic_state.json", type=Path)
     args = parser.parse_args()
 
     nodes, edges = _load_nodes(args.graph)
-    graph = build_directed_graph(nodes, edges)
+    speeds = load_traffic_speeds(args.traffic)
+    graph = apply_traffic_to_graph(build_directed_graph(nodes, edges), speeds)
     fleet = _load_fleet(args.fleet)
     requests = _build_demo_requests(fleet)
 

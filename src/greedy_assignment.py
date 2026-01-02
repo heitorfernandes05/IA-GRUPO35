@@ -13,6 +13,7 @@ import math
 import time
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
 import networkx as nx
@@ -111,11 +112,68 @@ def build_directed_graph(nodes: Dict[str, dict], edges: Iterable[dict]) -> nx.Di
                 length = None
         if length is None:
             length = _distance_km(nodes, src, tgt)
+        speed = edge.get("speed_kph") or edge.get("speed_km/h") or edge.get("speed")
+        travel_min = None
         try:
-            g.add_edge(src, tgt, length_km=float(length))
+            length_val = float(length)
+        except (TypeError, ValueError):
+            length_val = None
+        if length_val is not None and speed:
+            try:
+                speed_val = float(speed)
+                if speed_val > 0:
+                    travel_min = (length_val / speed_val) * 60.0
+            except (TypeError, ValueError):
+                travel_min = None
+        try:
+            g.add_edge(src, tgt, length_km=float(length), travel_time_min=travel_min)
         except (TypeError, ValueError):
             continue
     return g
+
+
+def apply_traffic_to_graph(graph: nx.DiGraph, traffic: Dict[str, float]) -> nx.DiGraph:
+    """Update edge travel_time_min using a traffic speed map (key: 'u->v')."""
+    if not traffic:
+        return graph
+    for u, v, data in graph.edges(data=True):
+        key = f"{u}->{v}"
+        speed = traffic.get(key)
+        length = data.get("length_km")
+        if speed is None or length is None:
+            continue
+        try:
+            speed_val = float(speed)
+            length_val = float(length)
+            if speed_val > 0:
+                data["travel_time_min"] = (length_val / speed_val) * 60.0
+        except (TypeError, ValueError):
+            continue
+    return graph
+
+
+def load_traffic_speeds(path: str | Path) -> Dict[str, float]:
+    """Load speed_kph per edge from a traffic JSON (built by traffic_simulation)."""
+    p = Path(path)
+    if not p.exists():
+        return {}
+    try:
+        import json
+
+        data = json.loads(p.read_text())
+        speeds = {}
+        for edge in data.get("edges", []):
+            key = edge.get("key") or f"{edge.get('source')}->{edge.get('target')}"
+            if not key:
+                continue
+            speed = edge.get("speed_kph")
+            try:
+                speeds[key] = float(speed)
+            except (TypeError, ValueError):
+                continue
+        return speeds
+    except Exception:
+        return {}
 
 
 def _shortest_path_km(
@@ -123,18 +181,20 @@ def _shortest_path_km(
     nodes: Dict[str, dict],
     src: str,
     dst: str,
+    *,
+    weight: str = "length_km",
 ) -> Optional[float]:
     if graph is None:
         return _distance_km(nodes, src, dst)
 
     @lru_cache(maxsize=4096)
-    def _cached(u: str, v: str) -> Optional[float]:
+    def _cached(u: str, v: str, w: str) -> Optional[float]:
         try:
-            return nx.shortest_path_length(graph, u, v, weight="length_km")
+            return nx.shortest_path_length(graph, u, v, weight=w)
         except (nx.NetworkXNoPath, nx.NodeNotFound):
             return None
 
-    return _cached(str(src), str(dst))
+    return _cached(str(src), str(dst), weight)
 
 
 def _priority_rank(priority: str) -> int:
@@ -155,8 +215,10 @@ def _score_pair(
     avg_speed_kph: float,
     graph: Optional[nx.DiGraph],
 ) -> Optional[Assignment]:
-    to_pickup = _shortest_path_km(graph, nodes, taxi.location_id, request.pickup_id)
-    pickup_to_drop = _shortest_path_km(graph, nodes, request.pickup_id, request.dropoff_id)
+    to_pickup = _shortest_path_km(graph, nodes, taxi.location_id, request.pickup_id, weight="length_km")
+    pickup_to_drop = _shortest_path_km(graph, nodes, request.pickup_id, request.dropoff_id, weight="length_km")
+    to_pickup_time = _shortest_path_km(graph, nodes, taxi.location_id, request.pickup_id, weight="travel_time_min")
+    pickup_to_drop_time = _shortest_path_km(graph, nodes, request.pickup_id, request.dropoff_id, weight="travel_time_min")
     if to_pickup is None or pickup_to_drop is None:
         return None
 
@@ -171,7 +233,10 @@ def _score_pair(
     if taxi.occupied:
         return None
 
-    eta_min = (deadhead_km / max(avg_speed_kph, 1e-3)) * 60.0
+    if to_pickup_time is not None:
+        eta_min = to_pickup_time
+    else:
+        eta_min = (deadhead_km / max(avg_speed_kph, 1e-3)) * 60.0
     waited_min = 0.0
     if request.created_at_ms is not None:
         waited_min = max(0.0, (now_ms - request.created_at_ms) / 60000.0)
@@ -181,8 +246,10 @@ def _score_pair(
     score = 0.0
 
     # Penalise quilómetros sem passageiro mais do que a viagem com passageiro.
-    score += deadhead_km * 1.2
-    score += trip_km * 0.5
+    deadhead_cost = to_pickup_time if to_pickup_time is not None else deadhead_km
+    trip_cost = pickup_to_drop_time if pickup_to_drop_time is not None else trip_km
+    score += deadhead_cost * 1.2
+    score += trip_cost * 0.5
 
     # Pedido mais urgente/premium recebe bónus (score menor é melhor).
     priority_bonus = {0: 3.0, 1: 1.5}.get(_priority_rank(request.priority), 0.0)
@@ -256,4 +323,4 @@ def greedy_assign_requests(
     return decisions
 
 
-__all__ = ["Taxi", "Request", "Assignment", "greedy_assign_requests"]
+__all__ = ["Taxi", "Request", "Assignment", "greedy_assign_requests", "build_directed_graph", "apply_traffic_to_graph", "load_traffic_speeds"]

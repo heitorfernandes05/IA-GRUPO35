@@ -10,7 +10,16 @@ from typing import Dict, Iterable, List, Tuple
 
 import networkx as nx
 
-from src.greedy_assignment import Request, Taxi, build_directed_graph, greedy_assign_requests
+from src.greedy_assignment import (
+    Request,
+    Taxi,
+    apply_traffic_to_graph,
+    build_directed_graph,
+    greedy_assign_requests,
+    load_traffic_speeds,
+)
+from src.hill_climbing_assignment import hill_climb_assign_requests
+from src.simulated_annealing_assignment import simulated_annealing_assign_requests
 
 
 def _load_graph(path: Path) -> tuple[Dict[str, dict], Iterable[dict], nx.DiGraph]:
@@ -163,12 +172,55 @@ def assignment_loop_thread(
     requests_state: Path,
     avg_speed_kph: float,
     interval: float,
+    algorithm: str,
     stop_event,
 ) -> None:
-    nodes, edges, graph = _load_graph(graph_path)
+    nodes, edges, _ = _load_graph(graph_path)
     while not stop_event.is_set():
         try:
-            run_assignment_once(nodes, graph, fleet_state, requests_state, avg_speed_kph)
+            speeds = load_traffic_speeds("data/traffic_state.json")
+            graph = apply_traffic_to_graph(build_directed_graph(nodes, edges), speeds)
+            if algorithm in {"hill_climbing", "simulated_annealing"}:
+                fleet = _load_fleet(fleet_state)
+                requests, active_nodes = _load_requests(requests_state)
+                taxis = _eligible_taxis(fleet)
+                pending = _pending_requests(requests)
+                if taxis and pending:
+                    if algorithm == "hill_climbing":
+                        assigns = hill_climb_assign_requests(
+                            taxis,
+                            pending,
+                            nodes,
+                            avg_speed_kph=avg_speed_kph,
+                            graph=graph,
+                        )
+                    else:
+                        assigns = simulated_annealing_assign_requests(
+                            taxis,
+                            pending,
+                            nodes,
+                            avg_speed_kph=avg_speed_kph,
+                            graph=graph,
+                        )
+                    changed = _apply_assignments(fleet, requests, assigns, graph)
+                    if changed:
+                        now = int(time.time() * 1000)
+                        Path(fleet_state).write_text(
+                            json.dumps({"timestamp": now, "vehicles": fleet}, indent=2, ensure_ascii=False)
+                        )
+                        Path(requests_state).write_text(
+                            json.dumps(
+                                {
+                                    "timestamp": now,
+                                    "requests": requests,
+                                    "active_nodes": active_nodes,
+                                },
+                                indent=2,
+                                ensure_ascii=False,
+                            )
+                        )
+            else:
+                run_assignment_once(nodes, graph, fleet_state, requests_state, avg_speed_kph)
         except Exception:
             # ignore and keep trying
             pass
@@ -189,7 +241,7 @@ def main() -> None:
     parser.add_argument("--once", action="store_true", help="Corre apenas uma iteração.")
     args = parser.parse_args()
 
-    nodes, edges, graph = _load_graph(args.graph)
+    nodes, edges, _ = _load_graph(args.graph)
 
     while True:
         try:
@@ -198,6 +250,9 @@ def main() -> None:
         except OSError:
             time.sleep(args.interval)
             continue
+
+        speeds = load_traffic_speeds("data/traffic_state.json")
+        graph = apply_traffic_to_graph(build_directed_graph(nodes, edges), speeds)
 
         taxis = _eligible_taxis(fleet)
         pending = _pending_requests(requests)

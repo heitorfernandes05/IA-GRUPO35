@@ -171,6 +171,11 @@ def main() -> None:
     consumption_mult = st.sidebar.slider("Multiplicador de consumo", 0.5, 3.0, 1.5)
     st.sidebar.markdown("### Atribuição automática (greedy)")
     auto_assign = st.sidebar.checkbox("Ativar atribuição automática", True)
+    algo_choice = st.sidebar.selectbox(
+        "Estratégia de atribuição",
+        ["greedy", "hill_climbing", "simulated_annealing"],
+        index=0,
+    )
     assign_speed = st.sidebar.slider("Velocidade média (km/h) para ETA", 10, 80, 30)
     assign_interval = st.sidebar.slider("Intervalo da atribuição (s)", 0.5, 5.0, 1.5)
     st.sidebar.markdown("### Pedidos")
@@ -247,6 +252,7 @@ def main() -> None:
                 Path("data/requests_state.json"),
                 float(assign_speed),
                 float(assign_interval),
+                algo_choice,
                 stop_event,
             ),
             daemon=True,
