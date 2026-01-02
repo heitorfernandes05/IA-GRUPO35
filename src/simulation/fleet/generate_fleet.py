@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 import json
+import random
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List
+
+MIN_AUTONOMY_ELECTRIC = 20.0
+MIN_AUTONOMY_COMBUSTION = 20.0
 
 
 @dataclass
@@ -13,8 +17,9 @@ class Vehicle:
     vehicle_type: str  # elétrico or combustão
     capacity: int
     autonomy_max: float
-    autonomy_current: float
-    cost_per_km: float
+    initial_autonomy: float
+    base_consumption: float
+    consumption_cost: float
     location_id: str
 
 
@@ -27,6 +32,7 @@ def load_graph(graph_path: Path):
 def generate_fleet(nodes: dict, count: int = 10) -> List[Vehicle]:
     node_ids = list(nodes.keys())
     fleet = []
+    rng = random.Random(42)
     capacity_plan = {
         "elétrico": [4] * 5 + [6] * 3 + [8] * 2,
         "combustão": [4] * 5 + [6] * 3 + [8] * 2,
@@ -39,17 +45,30 @@ def generate_fleet(nodes: dict, count: int = 10) -> List[Vehicle]:
         idx = capacity_index[vehicle_type]
         capacity = plan[idx] if idx < len(plan) else plan[-1]
         capacity_index[vehicle_type] = idx + 1
-        autonomy_max = 200.0 if vehicle_type == "elétrico" else 500.0
-        autonomy_current = autonomy_max * 0.6
-        cost_per_km = 0.15 if vehicle_type == "elétrico" else 0.3
+        if vehicle_type == "elétrico":
+            autonomy_max = rng.uniform(35.0, 75.0)
+            min_autonomy = MIN_AUTONOMY_ELECTRIC
+            base_consumption = rng.uniform(0.3, 0.5)
+            consumption_cost = rng.uniform(0.08, 0.16)
+        else:
+            autonomy_max = rng.uniform(35.0, 60.0)
+            min_autonomy = MIN_AUTONOMY_COMBUSTION
+            base_consumption = rng.uniform(0.14, 0.24)
+            consumption_cost = rng.uniform(0.18, 0.35)
+
+        if rng.random() < 0.4:
+            initial_autonomy = rng.uniform(min_autonomy, min_autonomy + 0.2 * (autonomy_max - min_autonomy))
+        else:
+            initial_autonomy = rng.uniform(min_autonomy, autonomy_max)
         fleet.append(
             Vehicle(
                 vehicle_id=f"TX-{i:02d}",
                 vehicle_type=vehicle_type,
                 capacity=capacity,
                 autonomy_max=autonomy_max,
-                autonomy_current=autonomy_current,
-                cost_per_km=cost_per_km,
+                initial_autonomy=initial_autonomy,
+                base_consumption=base_consumption,
+                consumption_cost=consumption_cost,
                 location_id=node_id,
             )
         )
