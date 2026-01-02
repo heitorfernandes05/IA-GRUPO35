@@ -7,6 +7,7 @@
     const viewCenter = payload.center;
     const images = payload.images || {};
     const requestCandidates = payload.request_candidates || [];
+    const fuelStations = payload.fuel_stations || [];
     const requestCfg = payload.requests_cfg || {};
     const searchAlgorithm = payload.search_algorithm || 'A*';
     const requestsPort = payload.requests_port || 8766;
@@ -835,6 +836,22 @@
       pickable: true
     });
 
+    const stationIcons = {
+      fuel: { url: images.gas_station, width: 512, height: 512, anchorY: 512 },
+      charge: { url: images.charge_station, width: 512, height: 512, anchorY: 512 }
+    };
+    const fuelStationsLayer = new deck.IconLayer({
+      id: 'fuel-stations',
+      data: fuelStations,
+      getPosition: d => [d.lon, d.lat],
+      getIcon: d => stationIcons[d.type] || stationIcons.fuel,
+      sizeUnits: 'pixels',
+      getSize: 24,
+      sizeMinPixels: 16,
+      sizeMaxPixels: 28,
+      pickable: true
+    });
+
     const requestIcons = {
       pickup_active: { url: images.pickup_active, width: 441, height: 427, anchorY: 213 },
       pickup_active_premium: { url: images.pickup_active_premium, width: 441, height: 427, anchorY: 213 },
@@ -967,7 +984,7 @@
     let taxiLayers = createTaxiLayers(fleet, images);
 
     deckgl.setProps({
-      layers: [edgesLayer, nodesLayer].concat(buildRequestLayers(), taxiLayers)
+      layers: [edgesLayer, nodesLayer, fuelStationsLayer].concat(buildRequestLayers(), taxiLayers)
     });
 
     const connectedNodes = nodes
@@ -1264,7 +1281,7 @@
       const fresh = fleet.map(v => Object.assign({}, v));
       taxiLayers = createTaxiLayers(fresh, images);
       deckgl.setProps({
-        layers: [edgesLayer, nodesLayer].concat(buildRequestLayers(), taxiLayers)
+        layers: [edgesLayer, nodesLayer, fuelStationsLayer].concat(buildRequestLayers(), taxiLayers)
       });
       refreshFleetTable(false);
     }
