@@ -167,6 +167,11 @@ def main() -> None:
     speed_mult = st.sidebar.slider("Multiplicador de velocidade", 0.1, 3.0, 1.0)
     consumption_mult = st.sidebar.slider("Multiplicador de consumo", 0.5, 3.0, 1.5)
     st.sidebar.markdown("### Pedidos")
+    search_algorithm = st.sidebar.selectbox(
+        "Algoritmo de procura",
+        ["Nenhum", "BFS", "DFS", "A*"],
+        index=0,
+    )
     min_interval = st.sidebar.slider("Intervalo mínimo (s)", 1, 60, 10)
     max_interval = st.sidebar.slider("Intervalo máximo (s)", 5, 60, 30)
     expiry_seconds = st.sidebar.slider("Expiração (s)", 30, 900, 300)
@@ -294,6 +299,7 @@ def main() -> None:
     requests_port = _start_state_server("data/requests_state.json", "/requests", 8766)
     fleet_port = _start_state_server("data/fleet_state.json", "/fleet", 8776)
     traffic_port = _start_state_server("data/traffic_state.json", "/traffic", 8786)
+    request_paths_port = _start_state_server("data/request_path.json", "/request_paths", 8796)
 
     if min_interval > max_interval:
         min_interval, max_interval = max_interval, min_interval
@@ -313,12 +319,14 @@ def main() -> None:
         "fleet_port": fleet_port,
         "requests_port": requests_port,
         "traffic_port": traffic_port,
+        "request_paths_port": request_paths_port,
         "requests_cfg": {
             "min_interval": float(min_interval),
             "max_interval": float(max_interval),
             "expiry_seconds": float(expiry_seconds),
             "max_active": int(max_active),
         },
+        "search_algorithm": search_algorithm,
         "images": {
             "electric": encode_icon("src/simulation/images/electric_car.png"),
             "combustion": encode_icon("src/simulation/images/combustion_car.png"),
@@ -336,8 +344,16 @@ def main() -> None:
     payload_str = json.dumps(html_payload)
     payload_b64 = base64.b64encode(payload_str.encode("utf-8")).decode("ascii")
 
-    js_template = Path("src/simulation/assets/live_dashboard.js").read_text(encoding="utf-8")
-    js = js_template.replace("__PAYLOAD_B64__", json.dumps(payload_b64))
+    assets_dir = Path("src/simulation/assets")
+    algo_dir = assets_dir / "algorithms"
+    algo_files = ["search_utils.js", "bfs.js", "dfs.js", "astar.js"]
+    algo_chunks = [
+        (algo_dir / name).read_text(encoding="utf-8") for name in algo_files
+    ]
+    js_template = (assets_dir / "live_dashboard.js").read_text(encoding="utf-8")
+    js = "\n".join(algo_chunks + [js_template]).replace(
+        "__PAYLOAD_B64__", json.dumps(payload_b64)
+    )
     js_b64 = base64.b64encode(js.encode("utf-8")).decode("ascii")
 
     html_template = """
@@ -415,6 +431,9 @@ def main() -> None:
               <th>Dropoff</th>
               <th>Criado</th>
               <th>Tempo (s)</th>
+              <th>Dist. (km)</th>
+              <th>Tempo (min)</th>
+              <th>Custo (€)</th>
             </tr>
           </thead>
           <tbody id="requests-table-body"></tbody>
