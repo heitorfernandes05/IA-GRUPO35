@@ -12,7 +12,3 @@ __pycache__/
 # Documents
 *.pdf
 
-# json
-*.json
-*.geojson
-
