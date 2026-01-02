@@ -13,5 +13,7 @@ __pycache__/
 *.pdf
 
 # Json
-*.json
 *.geojson
+
+# Data folder
+data/
