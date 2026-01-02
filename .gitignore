@@ -12,3 +12,5 @@ __pycache__/
 # Documents
 *.pdf
 
+# Data (local artifacts)
+data/map_data.json
