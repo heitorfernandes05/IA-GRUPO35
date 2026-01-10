@@ -14,6 +14,7 @@ class VehicleState:
     vehicle_type: str
     capacity: int | None
     autonomy_max: float | None
+    min_autonomy: float | None
     initial_autonomy: float | None
     base_consumption: float | None
     consumption_cost: float | None
@@ -60,6 +61,7 @@ def create_vehicle(
     vtype: str,
     capacity: int | None,
     autonomy_max: float | None,
+    min_autonomy: float | None,
     initial_autonomy: float | None,
     base_consumption: float | None,
     consumption_cost: float | None,
@@ -88,6 +90,7 @@ def create_vehicle(
         vehicle_type=vtype,
         capacity=capacity,
         autonomy_max=autonomy_max,
+        min_autonomy=min_autonomy,
         initial_autonomy=initial_autonomy,
         base_consumption=base_consumption,
         consumption_cost=consumption_cost,

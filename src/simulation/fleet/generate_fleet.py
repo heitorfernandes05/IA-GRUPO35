@@ -17,6 +17,7 @@ class Vehicle:
     vehicle_type: str  # elétrico or combustão
     capacity: int
     autonomy_max: float
+    min_autonomy: float
     initial_autonomy: float
     base_consumption: float
     consumption_cost: float
@@ -66,6 +67,7 @@ def generate_fleet(nodes: dict, count: int = 10) -> List[Vehicle]:
                 vehicle_type=vehicle_type,
                 capacity=capacity,
                 autonomy_max=autonomy_max,
+                min_autonomy=min_autonomy,
                 initial_autonomy=initial_autonomy,
                 base_consumption=base_consumption,
                 consumption_cost=consumption_cost,
