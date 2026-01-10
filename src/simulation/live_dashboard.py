@@ -171,21 +171,17 @@ def main() -> None:
     taxi_count = st.sidebar.slider("Número de táxis", 1, total_fleet, min(20, total_fleet))
     speed_mult = st.sidebar.slider("Multiplicador de velocidade", 0.1, 3.0, 1.0)
     consumption_mult = st.sidebar.slider("Multiplicador de consumo", 0.5, 3.0, 1.5)
-    st.sidebar.markdown("### Atribuição automática (greedy)")
+    st.sidebar.markdown("### Atribuição automática")
     auto_assign = st.sidebar.checkbox("Ativar atribuição automática", True)
     algo_choice = st.sidebar.selectbox(
         "Estratégia de atribuição",
-        ["greedy", "hill_climbing", "simulated_annealing"],
+        ["greedy", "hill_climbing", "simulated_annealing", "informed_search"],
         index=0,
     )
     assign_speed = st.sidebar.slider("Velocidade média (km/h) para ETA", 10, 80, 30)
     assign_interval = st.sidebar.slider("Intervalo da atribuição (s)", 0.5, 5.0, 1.5)
-    st.sidebar.markdown("### Pedidos")
-    search_algorithm = st.sidebar.selectbox(
-        "Algoritmo de procura",
-        ["Nenhum", "BFS", "DFS", "A*"],
-        index=0,
-    )
+    st.sidebar.markdown("### Algoritmo de rota (pickup -> dropoff)")
+    route_algo = st.sidebar.selectbox("Algoritmo de rota", ["astar", "bfs", "dfs"], index=0)
     min_interval = st.sidebar.slider("Intervalo mínimo (s)", 1, 60, 10)
     max_interval = st.sidebar.slider("Intervalo máximo (s)", 5, 60, 30)
     expiry_seconds = st.sidebar.slider("Expiração (s)", 30, 900, 300)
@@ -210,6 +206,7 @@ def main() -> None:
             vtype = vdata.get("vehicle_type", "unknown")
             capacity = vdata.get("capacity")
             autonomy_max = vdata.get("autonomy_max")
+            min_autonomy = vdata.get("min_autonomy")
             initial_autonomy = vdata.get("initial_autonomy")
             if initial_autonomy is None:
                 initial_autonomy = vdata.get("autonomy_current")
@@ -222,6 +219,7 @@ def main() -> None:
                     vtype,
                     capacity,
                     autonomy_max,
+                    min_autonomy,
                     initial_autonomy,
                     base_consumption,
                     consumption_cost,
@@ -255,6 +253,7 @@ def main() -> None:
                 float(assign_speed),
                 float(assign_interval),
                 algo_choice,
+                route_algo,
                 stop_event,
             ),
             daemon=True,
@@ -320,6 +319,7 @@ def main() -> None:
             "type": v.vehicle_type,
             "capacity": v.capacity,
             "autonomy_max": v.autonomy_max,
+            "min_autonomy": v.min_autonomy,
             "initial_autonomy": v.initial_autonomy,
             "base_consumption": v.base_consumption,
             "consumption_cost": v.consumption_cost,
@@ -341,6 +341,16 @@ def main() -> None:
     fleet_state_path.write_text(
         json.dumps({"timestamp": int(time.time() * 1000), "vehicles": vehicle_payload}, indent=2)
     )
+
+    if "simulation_initialized" not in st.session_state:
+        now_ms = int(time.time() * 1000)
+        Path("data/requests_state.json").write_text(
+            json.dumps({"timestamp": now_ms, "requests": [], "active_nodes": []}, indent=2)
+        )
+        Path("data/request_path.json").write_text(
+            json.dumps({"timestamp": now_ms, "requests": []}, indent=2)
+        )
+        st.session_state.simulation_initialized = True
 
     candidates = _build_request_candidates(nodes, adjacency_undirected, rng)
     candidate_payload = [
@@ -392,7 +402,6 @@ def main() -> None:
             "expiry_seconds": float(expiry_seconds),
             "max_active": int(max_active),
         },
-        "search_algorithm": search_algorithm,
         "images": {
             "electric": encode_icon("src/simulation/images/electric_car.png"),
             "combustion": encode_icon("src/simulation/images/combustion_car.png"),

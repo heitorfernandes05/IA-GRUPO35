@@ -457,6 +457,7 @@
             base.id = v.id;
             base.type = v.type;
             base.capacity = v.capacity;
+            base.min_autonomy = v.min_autonomy != null ? v.min_autonomy : base.min_autonomy;
             base.occupied = Boolean(v.occupied);
             base.request_id = v.request_id || null;
             base.state = v.state || (v.occupied ? 'occupied' : (v.request_id ? 'assigned' : 'idle'));
@@ -635,6 +636,7 @@
         id: v.id,
         type: v.type,
         capacity: v.capacity,
+        min_autonomy: v.min_autonomy,
         occupied: Boolean(v.occupied),
         request_id: v.request_id,
         state: v.state || (v.occupied ? 'occupied' : (v.request_id ? 'assigned' : 'idle')),
@@ -1005,6 +1007,91 @@
       return choices[idx];
     }
 
+    function isElectricTaxi(taxi) {
+      const raw = (taxi.type || '').toLowerCase();
+      return raw.startsWith('el') || raw.includes('electric');
+    }
+
+    function belowMinAutonomy(taxi) {
+      const minAutonomy = taxi.min_autonomy;
+      const current = taxi.current_autonomy;
+      if (minAutonomy == null || current == null) return false;
+      return current < minAutonomy;
+    }
+
+    function pickNearestStation(taxi) {
+      if (!Array.isArray(fuelStations) || !fuelStations.length) return null;
+      const targetType = isElectricTaxi(taxi) ? 'charge' : 'fuel';
+      let candidates = fuelStations.filter(station => station && station.type === targetType);
+      if (!candidates.length) {
+        candidates = fuelStations.filter(station => station);
+      }
+      if (!candidates.length) return null;
+      const baseNode = taxi.current ? nodeLookup[taxi.current] : null;
+      const baseLat = taxi.lat != null ? taxi.lat : (baseNode ? baseNode.lat : null);
+      const baseLon = taxi.lon != null ? taxi.lon : (baseNode ? baseNode.lon : null);
+      if (baseLat == null || baseLon == null) {
+        return candidates[0];
+      }
+      let best = candidates[0];
+      let bestDist = Infinity;
+      candidates.forEach(station => {
+        const dist = distanceMeters(baseLat, baseLon, station.lat, station.lon);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = station;
+        }
+      });
+      return best;
+    }
+
+    function ensureRefuelRoute(taxi) {
+      if (!belowMinAutonomy(taxi)) {
+        if (taxi.state === 'refuel') taxi.state = null;
+        if (taxi.route_phase === 'refuel') taxi.route_phase = null;
+        taxi.refuel_target_id = null;
+        return;
+      }
+      const state = taxi.state || (taxi.occupied ? 'occupied' : (taxi.request_id ? 'assigned' : 'idle'));
+      if (state !== 'idle' && state !== 'refuel') return;
+      if (taxi.request_id || taxi.waiting_for_route) return;
+      const station = pickNearestStation(taxi);
+      if (!station) return;
+      const targetId = String(station.id);
+      const hasRoute = Array.isArray(taxi.route) && taxi.route.length >= 2;
+      if (taxi.refuel_target_id === targetId && hasRoute && !taxi.route_done) {
+        taxi.state = 'refuel';
+        taxi.route_phase = 'refuel';
+        return;
+      }
+      const src = taxi.current;
+      if (!src || !nodeLookup[src]) return;
+      let path = null;
+      if (searchAlgorithm !== 'Nenhum') {
+        const info = computeRouteInfo(src, targetId);
+        path = info && info.path;
+      }
+      if (!Array.isArray(path) || path.length < 2) {
+        if (src === targetId) {
+          taxi.route = [];
+          taxi.target = null;
+          taxi.route_done = true;
+          taxi.route_phase = 'refuel';
+          taxi.refuel_target_id = targetId;
+          taxi.state = 'refuel';
+          return;
+        }
+        path = [src, targetId];
+      }
+      taxi.route = path;
+      taxi.route_index = 0;
+      taxi.target = path[1];
+      taxi.route_phase = 'refuel';
+      taxi.route_done = false;
+      taxi.refuel_target_id = targetId;
+      taxi.state = 'refuel';
+    }
+
     function advanceVehicle(vehicle, dt) {
       if (vehicle.waiting_for_route) {
         vehicle.current_speed_kph = 0;
@@ -1226,6 +1313,9 @@
 
       fleet.forEach(taxi => {
         if (!taxi.request_id) {
+          if (belowMinAutonomy(taxi)) {
+            return;
+          }
           for (let i = 0; i < activePickup.length; i++) {
             const nodeId = activePickup[i];
             const node = nodeLookup[nodeId];
@@ -1289,6 +1379,7 @@
     function step(dt) {
       if (!running) return;
       processRequestAcceptances();
+      fleet.forEach(v => ensureRefuelRoute(v));
       fleet.forEach(v => advanceVehicle(v, dt));
       handleTaxiRequests();
       persistFleet(false);
