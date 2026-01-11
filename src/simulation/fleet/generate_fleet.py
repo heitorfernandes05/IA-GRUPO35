@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import random
+import time
 from pathlib import Path
 from typing import Dict, List, Tuple
 
@@ -110,7 +111,6 @@ def generate_fleet(
                 "initial_autonomy": initial_autonomy,
                 "base_consumption": base_consumption,
                 "consumption_cost": consumption_cost,
-                "occupied": False,
                 "request_id": None,
                 "state": "idle",
                 "route": [],
@@ -147,7 +147,11 @@ def main():
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(
-        json.dumps({"vehicles": fleet}, indent=2, ensure_ascii=False)
+        json.dumps(
+            {"timestamp": int(time.time() * 1000), "vehicles": fleet},
+            indent=2,
+            ensure_ascii=False,
+        )
     )
     print(f"Generated {len(fleet)} vehicles at {args.output}")
 

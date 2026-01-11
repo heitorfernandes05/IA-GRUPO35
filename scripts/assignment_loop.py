@@ -199,7 +199,7 @@ def _normalize_assignment_algo(raw: str) -> str:
 def _eligible_taxis(fleet: List[dict]) -> List[Taxi]:
     taxis: List[Taxi] = []
     for v in fleet:
-        state = v.get("state") or ("occupied" if v.get("occupied") else "idle")
+        state = v.get("state") or ("assigned" if v.get("request_id") else "idle")
         if state != "idle":
             continue
         if v.get("request_id"):
@@ -333,7 +333,6 @@ def _apply_assignment(
 ) -> None:
     taxi["request_id"] = req.get("request_id")
     taxi["state"] = "assigned"
-    taxi["occupied"] = False
     taxi["route_phase"] = "pickup"
     taxi["route"] = route_pickup
     taxi["route_to_pickup"] = route_pickup
@@ -445,6 +444,8 @@ def run_assignment_once(
         return False
 
     now = int(time.time() * 1000)
+    for vehicle in fleet:
+        vehicle.pop("occupied", None)
     fleet_path.write_text(
         json.dumps({"timestamp": now, "vehicles": fleet}, indent=2, ensure_ascii=False)
     )
