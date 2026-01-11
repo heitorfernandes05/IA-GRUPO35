@@ -1,15 +1,15 @@
 {
-  "timestamp": 1768157289622,
+  "timestamp": 1768161748224,
   "summaries": [
     {
       "assignment": "greedy",
       "route": "A*",
-      "completed": 5,
+      "completed": 6,
       "expired": 0,
-      "pickup_sec_total": 680.68,
-      "trip_time_min_total": 15.921983333333333,
-      "deadhead_km_total": 4.753239529148489,
-      "cost_total": 4.279381141269479,
+      "pickup_sec_total": 690.9979999999999,
+      "trip_time_min_total": 18.234383333333334,
+      "deadhead_km_total": 5.320970663658441,
+      "cost_total": 4.376702850858532,
       "co2_total": 2.4530428203416585
     },
     {

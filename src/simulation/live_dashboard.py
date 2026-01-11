@@ -214,11 +214,18 @@ def _build_vehicle_payload(
     current, target, previous, progress, speed, lon, lat = _resolve_vehicle_position(
         vdata, adjacency, nodes, rng
     )
-    occupied = bool(vdata.get("occupied", False))
     request_id = vdata.get("request_id")
     state = vdata.get("state")
+    route_phase = vdata.get("route_phase")
     if not state:
-        if occupied:
+        occupied_flag = bool(vdata.get("occupied", False))
+        if route_phase == "refuel":
+            state = "refuel"
+        elif route_phase == "dropoff":
+            state = "occupied"
+        elif route_phase == "pickup":
+            state = "assigned"
+        elif occupied_flag:
             state = "occupied"
         elif request_id:
             state = "assigned"
@@ -250,7 +257,6 @@ def _build_vehicle_payload(
         "initial_autonomy": initial_autonomy,
         "base_consumption": base_consumption,
         "consumption_cost": consumption_cost,
-        "occupied": occupied,
         "request_id": request_id,
         "state": state,
         "route": route,

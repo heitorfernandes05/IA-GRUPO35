@@ -504,9 +504,10 @@
       if (!force && now - lastFleetTableUpdate < 1000) return;
       lastFleetTableUpdate = now;
       const assignedByTaxi = buildAssignedByTaxi();
+      fleet.forEach(taxi => normalizeTaxiState(taxi));
       const rows = fleet.map(taxi => {
         const reqId = taxi.request_id || assignedByTaxi.get(String(taxi.id)) || null;
-        const stateRaw = taxi.state || (taxi.occupied ? 'occupied' : (reqId ? 'assigned' : 'idle'));
+        const stateRaw = taxi.state || (reqId ? 'assigned' : 'idle');
         let stateLabel = stateRaw;
         if (stateRaw === 'assigned' && reqId) {
           stateLabel = `assigned (${reqId})`;
@@ -614,6 +615,14 @@
           fleet.forEach(f => fleetById.set(f.id, f));
           const merged = [];
           data.vehicles.forEach(v => {
+            if (v.autonomy_max != null || v.initial_autonomy != null || v.base_consumption != null || v.consumption_cost != null) {
+              const staticInfo = fleetStatic[v.id] || {};
+              if (v.autonomy_max != null) staticInfo.autonomy_max = v.autonomy_max;
+              if (v.initial_autonomy != null) staticInfo.initial_autonomy = v.initial_autonomy;
+              if (v.base_consumption != null) staticInfo.base_consumption = v.base_consumption;
+              if (v.consumption_cost != null) staticInfo.consumption_cost = v.consumption_cost;
+              fleetStatic[v.id] = staticInfo;
+            }
             const existing = fleetById.get(v.id);
             const base = existing ? Object.assign({}, existing) : {};
             const prevRoute = existing ? existing.route || [] : [];
@@ -621,9 +630,10 @@
             base.type = v.type;
             base.capacity = v.capacity;
             base.min_autonomy = v.min_autonomy != null ? v.min_autonomy : base.min_autonomy;
-            base.occupied = Boolean(v.occupied);
             base.request_id = v.request_id || null;
-            base.state = v.state || (v.occupied ? 'occupied' : (v.request_id ? 'assigned' : 'idle'));
+            if (v.state) {
+              base.state = v.state;
+            }
             base.route = v.route || base.route || [];
             base.route_to_pickup = v.route_to_pickup || base.route_to_pickup || [];
             base.route_to_dropoff = v.route_to_dropoff || base.route_to_dropoff || [];
@@ -667,6 +677,7 @@
                 base.progress = v.progress != null ? v.progress : (base.progress || 0);
               }
             }
+            normalizeTaxiState(base);
             merged.push(base);
           });
           fleet = merged;
@@ -683,7 +694,6 @@
 
     fleet.forEach(v => {
       if (!v.request_id) v.request_id = null;
-      if (typeof v.occupied !== 'boolean') v.occupied = false;
       if (v.capacity == null) v.capacity = null;
       if (v.current_speed_kph == null) v.current_speed_kph = null;
       if (v.min_autonomy == null) {
@@ -712,6 +722,7 @@
       if (v.prev_speed_kph == null) {
         v.prev_speed_kph = v.current_speed_kph || 0;
       }
+      normalizeTaxiState(v);
     });
 
     const SIM_CONSUMPTION_SCALE = 35;
@@ -746,6 +757,46 @@
         }
       }
       return false;
+    }
+
+    function normalizeTaxiState(taxi) {
+      if (!taxi) return;
+      if (Object.prototype.hasOwnProperty.call(taxi, 'occupied')) {
+        delete taxi.occupied;
+      }
+      const hasState = taxi.state != null && taxi.state !== '';
+      if (hasState) {
+        if (taxi.state === 'assigned') {
+          if (!taxi.request_id) {
+            taxi.state = 'idle';
+          }
+          return;
+        }
+        if (taxi.state === 'idle') {
+          if (taxi.request_id) {
+            taxi.state = 'assigned';
+          }
+          return;
+        }
+        return;
+      }
+      if (taxi.route_phase === 'refuel') {
+        taxi.state = 'refuel';
+        return;
+      }
+      if (taxi.route_phase === 'dropoff') {
+        taxi.state = 'occupied';
+        return;
+      }
+      if (taxi.route_phase === 'pickup') {
+        taxi.state = 'assigned';
+        return;
+      }
+      if (taxi.request_id) {
+        taxi.state = 'assigned';
+        return;
+      }
+      taxi.state = 'idle';
     }
 
     function persistRequests(force) {
@@ -995,14 +1046,22 @@
       const assignedByTaxi = buildAssignedByTaxi();
       const fleetPayload = fleet.map(v => {
         const resolvedReqId = v.request_id || assignedByTaxi.get(String(v.id)) || null;
+        if (!v.request_id && resolvedReqId) {
+          v.request_id = resolvedReqId;
+        }
+        normalizeTaxiState(v);
+        const staticInfo = fleetStatic[v.id] || {};
         return {
           id: v.id,
           type: v.type,
           capacity: v.capacity,
           min_autonomy: v.min_autonomy,
-          occupied: Boolean(v.occupied),
+          autonomy_max: staticInfo.autonomy_max,
+          initial_autonomy: staticInfo.initial_autonomy,
+          base_consumption: staticInfo.base_consumption,
+          consumption_cost: staticInfo.consumption_cost,
           request_id: resolvedReqId,
-          state: v.state || (v.occupied ? 'occupied' : (resolvedReqId ? 'assigned' : 'idle')),
+          state: v.state || (resolvedReqId ? 'assigned' : 'idle'),
           route: v.route || [],
           route_to_pickup: v.route_to_pickup || [],
           route_to_dropoff: v.route_to_dropoff || [],
@@ -1114,7 +1173,7 @@
       taxi.target = path[1];
       taxi.progress = 0;
       taxi.route_done = false;
-      if (!taxi.state && !taxi.occupied) {
+      if (!taxi.state || taxi.state === 'idle') {
         taxi.state = 'assigned';
       }
     }
@@ -1164,12 +1223,13 @@
         if (!taxi.request_id) {
           taxi.request_id = reqId;
         }
-        if (!taxi.state && !taxi.occupied) {
+        if (!taxi.state || taxi.state === 'idle') {
           taxi.state = 'assigned';
         }
         const req = requestIndex[reqId] || requests.find(r => r.request_id === reqId);
         if (taxi.state === 'refuel' || taxi.route_phase === 'refuel') return;
         ensurePickupRoute(taxi, req);
+        normalizeTaxiState(taxi);
       });
     }
 
@@ -1439,7 +1499,7 @@
         return taxi.type === "elétrico" || taxi.type === "electric";
       }
       function iconForTaxi(taxi) {
-        if (taxi.occupied) {
+        if (taxi.state === 'occupied') {
           return isElectric(taxi)
             ? (images.electric_full || images.electric)
             : (images.combustion_full || images.combustion);
@@ -1590,7 +1650,7 @@
     }
 
     function ensureRefuelRoute(taxi) {
-      if (taxi.request_id || taxi.occupied || taxi.route_phase === 'pickup' || taxi.route_phase === 'dropoff') {
+      if (taxi.request_id || taxi.state === 'occupied' || taxi.route_phase === 'pickup' || taxi.route_phase === 'dropoff') {
         return;
       }
       if (!belowMinAutonomy(taxi)) {
@@ -1861,7 +1921,7 @@
       taxi.waiting_request_id = reqId;
       taxi.waiting_pickup_id = nodeId;
       taxi.request_id = reqId;
-      taxi.occupied = true;
+      taxi.state = 'occupied';
       taxi.current = nodeId;
       taxi.previous = null;
       taxi.target = null;
@@ -1880,7 +1940,7 @@
       taxi.waiting_request_id = null;
       taxi.waiting_pickup_id = null;
       taxi.request_id = reqId;
-      taxi.occupied = true;
+      taxi.state = 'occupied';
       requestState[nodeId].active = false;
       requestState[nodeId].request_id = null;
       requestState[nodeId].type = null;
@@ -1946,7 +2006,7 @@
               const reqId = requestState[nodeId].request_id;
               if (!reqId || !requestIndex[reqId]) break;
               taxi.request_id = reqId;
-              taxi.occupied = true;
+              taxi.state = 'occupied';
               requestState[nodeId].active = false;
               requestState[nodeId].request_id = null;
               requestState[nodeId].type = null;
@@ -1965,7 +2025,7 @@
           const req = requestIndex[taxi.request_id];
           if (!req) {
             taxi.request_id = null;
-            taxi.occupied = false;
+            taxi.state = 'idle';
             return;
           }
           if (!req.pickup_done) {
@@ -1984,7 +2044,6 @@
               activeNodes.delete(pickupId);
               req.pickup_done = true;
               req.pickup_at = req.pickup_at || Date.now();
-              taxi.occupied = true;
               taxi.state = 'occupied';
               ensureRequestAssignment(req, taxi);
               applyDropoffRoute(taxi, req);
@@ -1994,8 +2053,8 @@
             }
             return;
           }
-          if (!taxi.occupied) {
-            taxi.occupied = true;
+          if (taxi.state !== 'occupied') {
+            taxi.state = 'occupied';
           }
           if (taxi.route_phase !== 'dropoff' || !Array.isArray(taxi.route) || taxi.route.length < 2) {
             applyDropoffRoute(taxi, req);
@@ -2013,8 +2072,7 @@
             requestState[nodeId].created_at = null;
             activeNodes.delete(nodeId);
             taxi.request_id = null;
-            taxi.occupied = false;
-            taxi.state = null;
+            taxi.state = 'idle';
             taxi.route_phase = null;
             taxi.route_done = true;
             taxi.route = [];
@@ -2041,6 +2099,7 @@
 
     function step(dt) {
       if (!running) return;
+      fleet.forEach(taxi => normalizeTaxiState(taxi));
       processRequestAcceptances();
       fleet.forEach(v => ensureRefuelRoute(v));
       fleet.forEach(v => advanceVehicle(v, dt));

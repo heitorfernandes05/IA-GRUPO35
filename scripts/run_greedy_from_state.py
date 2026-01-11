@@ -27,6 +27,8 @@ def _load_fleet(path: Path) -> List[Taxi]:
     vehicles = data.get("vehicles") if isinstance(data, dict) else data
     mapped: List[Taxi] = []
     for v in vehicles:
+        state = v.get("state")
+        occupied = state == "occupied" if state else False
         mapped.append(
             Taxi(
                 vehicle_id=v.get("id") or v.get("vehicle_id"),
@@ -34,7 +36,7 @@ def _load_fleet(path: Path) -> List[Taxi]:
                 vehicle_type=v.get("type") or v.get("vehicle_type", "desconhecido"),
                 capacity=v.get("capacity"),
                 autonomy_km=None,
-                occupied=bool(v.get("occupied", False)),
+                occupied=occupied,
             )
         )
     return mapped

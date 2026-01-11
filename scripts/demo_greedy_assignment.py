@@ -30,6 +30,8 @@ def _load_fleet(path: Path) -> list[Taxi]:
     vehicles = raw.get("vehicles") if isinstance(raw, dict) else raw
     mapped: list[Taxi] = []
     for v in vehicles:
+        state = v.get("state")
+        occupied = state == "occupied" if state else False
         mapped.append(
             Taxi(
                 vehicle_id=v.get("vehicle_id") or v.get("id"),
@@ -39,7 +41,7 @@ def _load_fleet(path: Path) -> list[Taxi]:
                 autonomy_km=v.get("autonomy_max")
                 or v.get("autonomy_current")
                 or v.get("current_autonomy"),
-                occupied=v.get("occupied", False),
+                occupied=occupied,
             )
         )
     return mapped
