@@ -1,5 +1,403 @@
 {
-  "timestamp": 1768096549704,
-  "requests": [],
-  "active_nodes": []
+  "timestamp": 1768097551816,
+  "requests": [
+    {
+      "request_id": "REQ-0001",
+      "pickup": "1704379011",
+      "dropoff": "248805081",
+      "priority": "normal",
+      "created_at": 1768097323887,
+      "status": "assigned",
+      "accepted": false,
+      "accepted_at": null,
+      "accept_after": 1768097329094.6243,
+      "pickup_done": false,
+      "dropoff_done": false,
+      "completed_at": null,
+      "pickup_at": null,
+      "assigned_to": "TX-10",
+      "assigned_at": 1768097325912
+    },
+    {
+      "request_id": "REQ-0002",
+      "pickup": "1237236912",
+      "dropoff": "1818311026",
+      "priority": "premium",
+      "created_at": 1768097349343,
+      "status": "assigned",
+      "accepted": false,
+      "accepted_at": null,
+      "accept_after": 1768097355220.9536,
+      "pickup_done": false,
+      "dropoff_done": false,
+      "completed_at": null,
+      "pickup_at": null,
+      "assigned_to": "TX-16",
+      "assigned_at": 1768097351118
+    },
+    {
+      "request_id": "REQ-0003",
+      "pickup": "1594965874",
+      "dropoff": "1571139828",
+      "priority": "normal",
+      "created_at": 1768097365272,
+      "status": "assigned",
+      "accepted": false,
+      "accepted_at": null,
+      "accept_after": 1768097370131.5444,
+      "pickup_done": false,
+      "dropoff_done": false,
+      "completed_at": null,
+      "pickup_at": null,
+      "assigned_to": "TX-08",
+      "assigned_at": 1768097368910
+    },
+    {
+      "request_id": "REQ-0004",
+      "pickup": "2806609841",
+      "dropoff": "13357662825",
+      "priority": "normal",
+      "created_at": 1768097376026,
+      "status": "assigned",
+      "accepted": false,
+      "accepted_at": null,
+      "accept_after": 1768097379706.4749,
+      "pickup_done": false,
+      "dropoff_done": false,
+      "completed_at": null,
+      "pickup_at": null,
+      "assigned_to": "TX-09",
+      "assigned_at": 1768097377858
+    },
+    {
+      "request_id": "REQ-0005",
+      "pickup": "11711273466",
+      "dropoff": "4616869435",
+      "priority": "premium",
+      "created_at": 1768097406221,
+      "status": "assigned",
+      "accepted": false,
+      "accepted_at": null,
+      "accept_after": 1768097409326.6746,
+      "pickup_done": false,
+      "dropoff_done": false,
+      "completed_at": null,
+      "pickup_at": null,
+      "assigned_to": "TX-04",
+      "assigned_at": 1768097408484
+    },
+    {
+      "request_id": "REQ-0006",
+      "pickup": "12270567014",
+      "dropoff": "1457881235",
+      "priority": "normal",
+      "created_at": 1768097421931,
+      "status": "assigned",
+      "accepted": false,
+      "accepted_at": null,
+      "accept_after": 1768097425729.4019,
+      "pickup_done": false,
+      "dropoff_done": false,
+      "completed_at": null,
+      "pickup_at": null,
+      "assigned_to": "TX-13",
+      "assigned_at": 1768097423596
+    },
+    {
+      "request_id": "REQ-0007",
+      "pickup": "4643389578",
+      "dropoff": "2298959785",
+      "priority": "normal",
+      "created_at": 1768097452644,
+      "status": "assigned",
+      "accepted": false,
+      "accepted_at": null,
+      "accept_after": 1768097454281.2505,
+      "pickup_done": false,
+      "dropoff_done": false,
+      "completed_at": null,
+      "pickup_at": null,
+      "assigned_to": "TX-11",
+      "assigned_at": 1768097454181
+    },
+    {
+      "request_id": "REQ-0008",
+      "pickup": "13344133636",
+      "dropoff": "6315708300",
+      "priority": "normal",
+      "created_at": 1768097475742,
+      "status": "assigned",
+      "accepted": false,
+      "accepted_at": null,
+      "accept_after": 1768097478522.5383,
+      "pickup_done": false,
+      "dropoff_done": false,
+      "completed_at": null,
+      "pickup_at": null,
+      "assigned_to": "TX-13",
+      "assigned_at": 1768097477196
+    },
+    {
+      "request_id": "REQ-0009",
+      "pickup": "253420927",
+      "dropoff": "226634386",
+      "priority": "normal",
+      "created_at": 1768097495914,
+      "status": "assigned",
+      "accepted": false,
+      "accepted_at": null,
+      "accept_after": 1768097498674.4138,
+      "pickup_done": false,
+      "dropoff_done": false,
+      "completed_at": null,
+      "pickup_at": null,
+      "assigned_to": "TX-01",
+      "assigned_at": 1768097498818
+    },
+    {
+      "request_id": "REQ-0010",
+      "pickup": "3859201476",
+      "dropoff": "218636265",
+      "priority": "normal",
+      "created_at": 1768097513030,
+      "status": "assigned",
+      "accepted": false,
+      "accepted_at": null,
+      "accept_after": 1768097517235.8782,
+      "pickup_done": false,
+      "dropoff_done": false,
+      "completed_at": null,
+      "pickup_at": null,
+      "assigned_to": "TX-07",
+      "assigned_at": 1768097514666
+    },
+    {
+      "request_id": "REQ-0011",
+      "pickup": "3859076837",
+      "dropoff": "4613007260",
+      "priority": "normal",
+      "created_at": 1768097523604,
+      "status": "assigned",
+      "accepted": false,
+      "accepted_at": null,
+      "accept_after": 1768097526910.7734,
+      "pickup_done": false,
+      "dropoff_done": false,
+      "completed_at": null,
+      "pickup_at": null,
+      "assigned_to": "TX-07",
+      "assigned_at": 1768097525841
+    },
+    {
+      "request_id": "REQ-0012",
+      "pickup": "1236439486",
+      "dropoff": "12072453928",
+      "priority": "normal",
+      "created_at": 1768097549335,
+      "status": "assigned",
+      "accepted": false,
+      "accepted_at": null,
+      "accept_after": 1768097554272.8447,
+      "pickup_done": false,
+      "dropoff_done": false,
+      "completed_at": null,
+      "pickup_at": null,
+      "assigned_to": "TX-04",
+      "assigned_at": 1768097551816
+    }
+  ],
+  "active_nodes": [
+    {
+      "node_id": "4643389578",
+      "request_id": "REQ-0007",
+      "type": "pick-up",
+      "lat": 41.5572014,
+      "lon": -8.4071929,
+      "created_at": 1768097452644
+    },
+    {
+      "node_id": "12072453928",
+      "request_id": "REQ-0012",
+      "type": "drop off",
+      "lat": 41.5576209,
+      "lon": -8.4075179,
+      "created_at": 1768097549335
+    },
+    {
+      "node_id": "218636265",
+      "request_id": "REQ-0010",
+      "type": "drop off",
+      "lat": 41.5576418,
+      "lon": -8.407809,
+      "created_at": 1768097513030
+    },
+    {
+      "node_id": "12270567014",
+      "request_id": "REQ-0006",
+      "type": "pick-up",
+      "lat": 41.5432524,
+      "lon": -8.4183118,
+      "created_at": 1768097421931
+    },
+    {
+      "node_id": "13357662825",
+      "request_id": "REQ-0004",
+      "type": "drop off",
+      "lat": 41.5419247,
+      "lon": -8.4011078,
+      "created_at": 1768097376026
+    },
+    {
+      "node_id": "1594965874",
+      "request_id": "REQ-0003",
+      "type": "pick-up",
+      "lat": 41.5258951,
+      "lon": -8.4156775,
+      "created_at": 1768097365272
+    },
+    {
+      "node_id": "4616869435",
+      "request_id": "REQ-0005",
+      "type": "drop off",
+      "lat": 41.5503405,
+      "lon": -8.4328483,
+      "created_at": 1768097406221
+    },
+    {
+      "node_id": "226634386",
+      "request_id": "REQ-0009",
+      "type": "drop off",
+      "lat": 41.5512696,
+      "lon": -8.4332038,
+      "created_at": 1768097495914
+    },
+    {
+      "node_id": "1704379011",
+      "request_id": "REQ-0001",
+      "type": "pick-up",
+      "lat": 41.5419193,
+      "lon": -8.4085349,
+      "created_at": 1768097323887
+    },
+    {
+      "node_id": "4613007260",
+      "request_id": "REQ-0011",
+      "type": "drop off",
+      "lat": 41.5615243,
+      "lon": -8.4074684,
+      "created_at": 1768097523604
+    },
+    {
+      "node_id": "1571139828",
+      "request_id": "REQ-0003",
+      "type": "drop off",
+      "lat": 41.5593677,
+      "lon": -8.4106479,
+      "created_at": 1768097365272
+    },
+    {
+      "node_id": "1237236912",
+      "request_id": "REQ-0002",
+      "type": "pick-up",
+      "lat": 41.5426575,
+      "lon": -8.4152131,
+      "created_at": 1768097349343
+    },
+    {
+      "node_id": "3859076837",
+      "request_id": "REQ-0011",
+      "type": "pick-up",
+      "lat": 41.5521903,
+      "lon": -8.4319037,
+      "created_at": 1768097523604
+    },
+    {
+      "node_id": "1818311026",
+      "request_id": "REQ-0002",
+      "type": "drop off",
+      "lat": 41.5581881,
+      "lon": -8.4247625,
+      "created_at": 1768097349343
+    },
+    {
+      "node_id": "1236439486",
+      "request_id": "REQ-0012",
+      "type": "pick-up",
+      "lat": 41.560214,
+      "lon": -8.4224252,
+      "created_at": 1768097549335
+    },
+    {
+      "node_id": "3859201476",
+      "request_id": "REQ-0010",
+      "type": "pick-up",
+      "lat": 41.5533132,
+      "lon": -8.4340157,
+      "created_at": 1768097513030
+    },
+    {
+      "node_id": "248805081",
+      "request_id": "REQ-0001",
+      "type": "drop off",
+      "lat": 41.5482637,
+      "lon": -8.4199814,
+      "created_at": 1768097323887
+    },
+    {
+      "node_id": "2298959785",
+      "request_id": "REQ-0007",
+      "type": "drop off",
+      "lat": 41.5462724,
+      "lon": -8.4190121,
+      "created_at": 1768097452644
+    },
+    {
+      "node_id": "6315708300",
+      "request_id": "REQ-0008",
+      "type": "drop off",
+      "lat": 41.542363,
+      "lon": -8.4028874,
+      "created_at": 1768097475742
+    },
+    {
+      "node_id": "13344133636",
+      "request_id": "REQ-0008",
+      "type": "pick-up",
+      "lat": 41.5441677,
+      "lon": -8.417359,
+      "created_at": 1768097475742
+    },
+    {
+      "node_id": "11711273466",
+      "request_id": "REQ-0005",
+      "type": "pick-up",
+      "lat": 41.5538678,
+      "lon": -8.4256995,
+      "created_at": 1768097406221
+    },
+    {
+      "node_id": "1457881235",
+      "request_id": "REQ-0006",
+      "type": "drop off",
+      "lat": 41.5481452,
+      "lon": -8.408427,
+      "created_at": 1768097421931
+    },
+    {
+      "node_id": "2806609841",
+      "request_id": "REQ-0004",
+      "type": "pick-up",
+      "lat": 41.5356543,
+      "lon": -8.4011594,
+      "created_at": 1768097376026
+    },
+    {
+      "node_id": "253420927",
+      "request_id": "REQ-0009",
+      "type": "pick-up",
+      "lat": 41.5536481,
+      "lon": -8.4000709,
+      "created_at": 1768097495914
+    }
+  ]
 }
