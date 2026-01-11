@@ -185,15 +185,17 @@ def main() -> None:
     consumption_mult = st.sidebar.slider("Multiplicador de consumo", 0.5, 3.0, 1.0)
     st.sidebar.markdown("### Atribuição automática")
     auto_assign = st.sidebar.checkbox("Ativar atribuição automática", True)
+    assignment_algorithms = ["greedy", "astar"]
     algo_choice = st.sidebar.selectbox(
         "Estratégia de atribuição",
-        ["greedy", "astar"],
+        assignment_algorithms,
         index=0,
     )
     assign_speed = st.sidebar.slider("Velocidade média (km/h) para ETA", 10, 80, 30)
     assign_interval = st.sidebar.slider("Intervalo da atribuição (s)", 0.5, 5.0, 1.5)
     st.sidebar.markdown("### Algoritmo de rota (pickup -> dropoff)")
-    route_algo = st.sidebar.selectbox("Algoritmo de rota", ["astar", "bfs", "dfs"], index=0)
+    route_algorithms = ["astar", "bfs", "dfs"]
+    route_algo = st.sidebar.selectbox("Algoritmo de rota", route_algorithms, index=0)
     min_interval = st.sidebar.slider("Intervalo mínimo (s)", 1, 60, 10)
     max_interval = st.sidebar.slider("Intervalo máximo (s)", 5, 60, 30)
     expiry_seconds = st.sidebar.slider("Expiração (s)", 30, 900, 300)
@@ -412,6 +414,18 @@ def main() -> None:
     fleet_port = _start_state_server("data/fleet_state.json", "/fleet", 8776)
     traffic_port = _start_state_server("data/traffic_state.json", "/traffic", 8786)
     request_paths_port = _start_state_server("data/request_path.json", "/request_paths", 8796)
+    summary_metrics_path = Path("data/summary_metrics.json")
+    if not summary_metrics_path.exists():
+        summary_metrics_path.write_text(
+            json.dumps(
+                {"timestamp": int(time.time() * 1000), "summaries": []},
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+    summary_metrics_port = _start_state_server(
+        "data/summary_metrics.json", "/summary_metrics", 8806
+    )
 
     if min_interval > max_interval:
         min_interval, max_interval = max_interval, min_interval
@@ -419,6 +433,7 @@ def main() -> None:
 
     # Local icons encoded as base64 + payload for the HTML
     search_algorithm = "A*" if route_algo == "astar" else route_algo.upper()
+    route_algorithms_label = ["A*", "BFS", "DFS"]
     html_payload = {
         "nodes": node_payload,
         "edges": edge_payload,
@@ -434,6 +449,10 @@ def main() -> None:
         "requests_port": requests_port,
         "traffic_port": traffic_port,
         "request_paths_port": request_paths_port,
+        "summary_metrics_port": summary_metrics_port,
+        "assignment_algorithm": algo_choice,
+        "assignment_algorithms": assignment_algorithms,
+        "route_algorithms": route_algorithms_label,
         "requests_cfg": {
             "min_interval": float(min_interval),
             "max_interval": float(max_interval),
@@ -500,16 +519,38 @@ def main() -> None:
       padding-right: 4px;
       margin: 0 0 12px;
     }
+    #metrics-table-wrapper {
+      max-height: 220px;
+      overflow-y: auto;
+      padding-right: 4px;
+      margin-top: 8px;
+    }
+    #summary-table-wrapper {
+      max-height: 240px;
+      overflow-y: auto;
+      padding-right: 4px;
+      margin-top: 8px;
+    }
     #requests-title { font-weight: 600; margin-bottom: 8px; }
     #fleet-title { font-weight: 600; margin: 18px 0 8px; }
+    #metrics-title { font-weight: 600; margin: 18px 0 8px; }
+    #summary-title { font-weight: 600; margin: 18px 0 8px; }
     #requests-table { width: 100%%; border-collapse: collapse; font-size: 14px; }
     #fleet-table { width: 100%%; border-collapse: collapse; font-size: 14px; }
+    #metrics-table { width: 100%%; border-collapse: collapse; font-size: 13px; }
+    #summary-table { width: 100%%; border-collapse: collapse; font-size: 13px; }
     #requests-table thead tr { border-bottom: 1px solid #2f2f2f; text-align: left; }
     #fleet-table thead tr { border-bottom: 1px solid #2f2f2f; text-align: left; }
+    #metrics-table thead tr { border-bottom: 1px solid #2f2f2f; text-align: left; }
+    #summary-table thead tr { border-bottom: 1px solid #2f2f2f; text-align: left; }
     #requests-table th, #requests-table td { padding: 6px 8px; }
     #fleet-table th, #fleet-table td { padding: 6px 8px; }
+    #metrics-table th, #metrics-table td { padding: 6px 8px; }
+    #summary-table th, #summary-table td { padding: 6px 8px; }
     #requests-empty { opacity: 0.7; margin-top: 6px; }
     #fleet-empty { opacity: 0.7; margin-top: 6px; margin-bottom: 8px; }
+    #metrics-empty { opacity: 0.7; margin-top: 6px; }
+    #summary-empty { opacity: 0.7; margin-top: 6px; }
   </style>
 </head>
 <body>
@@ -558,6 +599,47 @@ def main() -> None:
         </table>
         <div id="requests-empty">Sem pedidos ativos.</div>
       </div>
+      <div id="metrics-title">Histórico de pedidos</div>
+      <div id="metrics-table-wrapper">
+        <table id="metrics-table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Táxi</th>
+              <th>Atribuição</th>
+              <th>Rota</th>
+              <th>Estado</th>
+              <th>Tempo até pickup (s)</th>
+              <th>Km s/ passageiro</th>
+              <th>Dist. (km)</th>
+              <th>Tempo viagem (min)</th>
+              <th>Custo (€)</th>
+              <th>CO2 (kg)</th>
+            </tr>
+          </thead>
+          <tbody id="metrics-table-body"></tbody>
+        </table>
+        <div id="metrics-empty">Sem pedidos concluídos.</div>
+      </div>
+      <div id="summary-title">Resumo por algoritmos</div>
+      <div id="summary-table-wrapper">
+        <table id="summary-table">
+          <thead>
+            <tr>
+              <th>Atribuição</th>
+              <th>Rota</th>
+              <th>Tempo médio pickup (s)</th>
+              <th>Ocupação (%%)</th>
+              <th>Custos (€)</th>
+              <th>CO2 (kg)</th>
+              <th>Não atendidos</th>
+              <th>Km s/ passageiros</th>
+            </tr>
+          </thead>
+          <tbody id="summary-table-body"></tbody>
+        </table>
+        <div id="summary-empty">Sem dados agregados.</div>
+      </div>
     </div>
   </div>
   <script src="data:text/javascript;base64,%(js_b64)s"></script>
@@ -566,7 +648,7 @@ def main() -> None:
 """ % {"js_b64": js_b64}
 
 
-    html(html_template, height=1200, scrolling=False)
+    html(html_template, height=1700, scrolling=False)
 
 
 if __name__ == "__main__":

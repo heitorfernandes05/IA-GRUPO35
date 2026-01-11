@@ -66,6 +66,9 @@ def _sanitize_request_assignments(fleet: List[dict], requests: List[dict]) -> bo
             req["dropoff_done"] = False
             req["completed_at"] = None
             req["pickup_at"] = None
+            req.pop("assignment_algorithm", None)
+            req.pop("deadhead_km", None)
+            req.pop("deadhead_time_min", None)
             changed = True
     return changed
 
@@ -324,6 +327,9 @@ def _apply_assignment(
     req: dict,
     route_pickup: List[str],
     route_dropoff: List[str],
+    assignment_algo: str,
+    deadhead_km: float,
+    deadhead_min: float,
 ) -> None:
     taxi["request_id"] = req.get("request_id")
     taxi["state"] = "assigned"
@@ -338,6 +344,9 @@ def _apply_assignment(
     req["status"] = "assigned"
     req["assigned_to"] = taxi.get("id") or taxi.get("vehicle_id")
     req["assigned_at"] = int(time.time() * 1000)
+    req["assignment_algorithm"] = assignment_algo
+    req["deadhead_km"] = deadhead_km
+    req["deadhead_time_min"] = deadhead_min
 
 
 def _apply_assignments(
@@ -348,6 +357,8 @@ def _apply_assignments(
     graph: nx.DiGraph,
     assignments,
     route_algo: str,
+    assignment_algo: str,
+    avg_speed_kph: float,
 ) -> bool:
     route_algo = _normalize_route_algo(route_algo)
     fleet_by_id = {v.get("id") or v.get("vehicle_id"): v for v in fleet}
@@ -370,12 +381,23 @@ def _apply_assignments(
         route_dropoff = [str(n) for n in req_route]
         if route_dropoff[0] != str(pickup) or route_dropoff[-1] != str(dropoff):
             continue
-        route_pickup = _route_with_algorithm(
-            route_algo, nodes, adjacency, graph, taxi.get("current"), pickup
-        )
+        route_pickup = _shortest_path(graph, taxi.get("current"), pickup)
         if len(route_pickup) < 2:
             continue
-        _apply_assignment(taxi, req, route_pickup, route_dropoff)
+        deadhead_km = 0.0
+        deadhead_min = 0.0
+        for u, v in zip(route_pickup, route_pickup[1:]):
+            deadhead_km += _edge_length_km(graph, nodes, u, v)
+            deadhead_min += _edge_time_min(graph, nodes, u, v, avg_speed_kph)
+        _apply_assignment(
+            taxi,
+            req,
+            route_pickup,
+            route_dropoff,
+            assignment_algo,
+            deadhead_km,
+            deadhead_min,
+        )
         changed = True
     return changed
 
@@ -415,6 +437,8 @@ def run_assignment_once(
             graph,
             assignments,
             route_algo,
+            algo,
+            avg_speed_kph,
         )
 
     if not (changed or sanitized):

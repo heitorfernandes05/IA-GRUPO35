@@ -14,14 +14,19 @@
     const fleetPort = payload.fleet_port || 8776;
     const trafficPort = payload.traffic_port || 8786;
     const requestPathsPort = payload.request_paths_port || 8796;
+    const summaryMetricsPort = payload.summary_metrics_port || 8806;
     const requestsEndpoint = `http://127.0.0.1:${requestsPort}/requests`;
     const fleetEndpoint = `http://127.0.0.1:${fleetPort}/fleet`;
     const trafficEndpoint = `http://127.0.0.1:${trafficPort}/traffic`;
     const requestPathsEndpoint = `http://127.0.0.1:${requestPathsPort}/request_paths`;
+    const summaryMetricsEndpoint = `http://127.0.0.1:${summaryMetricsPort}/summary_metrics`;
     let fleet = payload.vehicles;
     let running = Boolean(payload.running);
     let speedMult = Number(payload.speed) || 1.0;
     let consumptionMult = Number(payload.consumption_mult) || 1.0;
+    const assignmentAlgorithm = payload.assignment_algorithm || 'greedy';
+    const assignmentAlgorithms = payload.assignment_algorithms || ['greedy', 'astar'];
+    const routeAlgorithms = payload.route_algorithms || ['A*', 'BFS', 'DFS'];
     const fleetStatic = {};
     fleet.forEach(v => {
       fleetStatic[v.id] = {
@@ -120,6 +125,23 @@
         distanceKm: summary ? summary.distanceKm : null,
         timeMin: summary ? summary.timeMin : null,
         cost: summary ? summary.cost : null,
+        trafficVersion: trafficVersion
+      };
+      routeCache.set(cacheKey, info);
+      return info;
+    }
+
+    function computePickupRouteInfo(start, pickup) {
+      const costPerKm = averageCostPerKm();
+      const cacheKey = `pickup:${start}->${pickup}`;
+      const cached = routeCache.get(cacheKey);
+      const shouldRepath = !cached || cached.trafficVersion !== trafficVersion;
+      let path = cached ? cached.path : [];
+      if (shouldRepath) {
+        path = astarPath(start, pickup, costPerKm);
+      }
+      const info = {
+        path: path,
         trafficVersion: trafficVersion
       };
       routeCache.set(cacheKey, info);
@@ -252,6 +274,10 @@
     const requestsEmpty = document.getElementById('requests-empty');
     const fleetTableBody = document.getElementById('fleet-table-body');
     const fleetEmpty = document.getElementById('fleet-empty');
+    const metricsTableBody = document.getElementById('metrics-table-body');
+    const metricsEmpty = document.getElementById('metrics-empty');
+    const summaryTableBody = document.getElementById('summary-table-body');
+    const summaryEmpty = document.getElementById('summary-empty');
 
     function formatElapsed(ms) {
       const total = Math.max(0, Math.round(ms / 1000));
@@ -261,6 +287,11 @@
     function formatNumber(value, decimals) {
       if (value == null || Number.isNaN(value)) return '—';
       return Number(value).toFixed(decimals);
+    }
+
+    function formatPercent(value, decimals) {
+      if (value == null || Number.isNaN(value)) return '—';
+      return `${Number(value).toFixed(decimals)}%`;
     }
 
     function formatTime(ts) {
@@ -332,6 +363,115 @@
           };
         });
       renderRequestsTable(rows);
+    }
+
+    function renderMetricsTable(rows) {
+      if (!metricsTableBody || !metricsEmpty) return;
+      metricsTableBody.innerHTML = '';
+      if (!rows.length) {
+        metricsEmpty.style.display = 'block';
+        return;
+      }
+      metricsEmpty.style.display = 'none';
+      rows.forEach(row => {
+        const tr = document.createElement('tr');
+        tr.innerHTML =
+          `<td>${row.id}</td>` +
+          `<td>${row.taxi}</td>` +
+          `<td>${row.assignment}</td>` +
+          `<td>${row.route}</td>` +
+          `<td>${row.status}</td>` +
+          `<td>${row.pickupTime}</td>` +
+          `<td>${row.deadhead}</td>` +
+          `<td>${row.distance}</td>` +
+          `<td>${row.tripTime}</td>` +
+          `<td>${row.cost}</td>` +
+          `<td>${row.co2}</td>`;
+        metricsTableBody.appendChild(tr);
+      });
+    }
+
+    function refreshMetricsTable() {
+      const rows = requestMetrics
+        .filter(entry => entry.status !== 'expired')
+        .slice()
+        .sort((a, b) => {
+          const ta = a.completed_at || a.expired_at || 0;
+          const tb = b.completed_at || b.expired_at || 0;
+          return tb - ta;
+        })
+        .map(entry => {
+          const pickupSec = entry.pickup_sec != null
+            ? entry.pickup_sec
+            : entry.response_sec;
+          let tripTimeMin = entry.trip_time_min;
+          if (tripTimeMin == null && entry.pickup_at && entry.completed_at) {
+            tripTimeMin = (entry.completed_at - entry.pickup_at) / 60000;
+          }
+          return {
+            id: entry.request_id || '—',
+            taxi: entry.taxi_id || '—',
+            assignment: entry.assignment_algorithm || '—',
+            route: entry.route_algorithm || '—',
+            status: entry.status || '—',
+            pickupTime: pickupSec != null ? formatElapsed(pickupSec * 1000) : '—',
+            deadhead: entry.deadhead_km != null ? formatNumber(entry.deadhead_km, 2) : '—',
+            distance: entry.distance_km != null ? formatNumber(entry.distance_km, 2) : '—',
+            tripTime: tripTimeMin != null ? formatNumber(tripTimeMin, 1) : '—',
+            cost: entry.cost_eur != null ? formatNumber(entry.cost_eur, 2) : '—',
+            co2: entry.co2_kg != null ? formatNumber(entry.co2_kg, 2) : '—'
+          };
+        });
+      renderMetricsTable(rows);
+    }
+
+    function renderSummaryTable(rows) {
+      if (!summaryTableBody || !summaryEmpty) return;
+      summaryTableBody.innerHTML = '';
+      if (!rows.length) {
+        summaryEmpty.style.display = 'block';
+        return;
+      }
+      summaryEmpty.style.display = 'none';
+      rows.forEach(row => {
+        const tr = document.createElement('tr');
+        tr.innerHTML =
+          `<td>${row.assignment}</td>` +
+          `<td>${row.route}</td>` +
+          `<td>${row.avgPickup}</td>` +
+          `<td>${row.occupancy}</td>` +
+          `<td>${row.cost}</td>` +
+          `<td>${row.co2}</td>` +
+          `<td>${row.unserved}</td>` +
+          `<td>${row.deadhead}</td>`;
+        summaryTableBody.appendChild(tr);
+      });
+    }
+
+    function refreshSummaryTable() {
+      const rows = [];
+      assignmentAlgorithms.forEach(assignAlgo => {
+        routeAlgorithms.forEach(routeAlgo => {
+          const entry = getSummaryEntry(assignAlgo, routeAlgo);
+          const avgPickup = entry.completed > 0
+            ? entry.pickup_sec_total / entry.completed
+            : null;
+          const pickupMinTotal = entry.pickup_sec_total / 60;
+          const denom = entry.trip_time_min_total + pickupMinTotal;
+          const occupancy = denom > 0 ? (entry.trip_time_min_total / denom) * 100 : null;
+          rows.push({
+            assignment: entry.assignment,
+            route: entry.route,
+            avgPickup: avgPickup != null ? formatElapsed(avgPickup * 1000) : '—',
+            occupancy: occupancy != null ? formatPercent(occupancy, 1) : '—',
+            cost: formatNumber(entry.cost_total, 2),
+            co2: formatNumber(entry.co2_total, 2),
+            unserved: entry.expired,
+            deadhead: formatNumber(entry.deadhead_km_total, 2)
+          });
+        });
+      });
+      renderSummaryTable(rows);
     }
 
     function renderFleetTable(rows) {
@@ -437,6 +577,8 @@
           requestIndex = {};
           requests.forEach(r => {
             if (r.eco == null) r.eco = false;
+            if (!r.assignment_algorithm) r.assignment_algorithm = assignmentAlgorithm;
+            if (!r.route_algorithm) r.route_algorithm = searchAlgorithm;
             requestIndex[r.request_id] = r;
           });
           syncActiveNodesFromRequests();
@@ -454,6 +596,8 @@
           }
           applyAssignedRequestsToFleet();
           refreshRequestsTable();
+          refreshMetricsTable();
+          refreshSummaryTable();
         })
         .catch(function() { return; });
 
@@ -579,7 +723,11 @@
     let requestCounter = 0;
     let lastPersist = 0;
     const requestPaths = {};
+    const requestMetrics = [];
+    const requestMetricsIndex = {};
+    const summaryMetrics = {};
     let lastRequestPathPersist = 0;
+    let lastSummaryPersist = 0;
     const arrivalRadiusMeters = 8;
     const arrivalProgressThreshold = 0.98;
 
@@ -647,6 +795,177 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       }).catch(function() { return; });
+    }
+
+    function loadRequestPaths() {
+      fetch(requestPathsEndpoint)
+        .then(resp => resp.ok ? resp.json() : null)
+        .then(data => {
+          if (!data || !Array.isArray(data.requests)) return;
+          data.requests.forEach(entry => {
+            if (!entry || !entry.request_id) return;
+            if (!requestPaths[entry.request_id]) {
+              requestPaths[entry.request_id] = entry;
+            }
+          });
+          refreshRequestsTable();
+          refreshMetricsTable();
+        })
+        .catch(function() { return; });
+    }
+
+    function persistSummaryMetrics(force) {
+      const now = Date.now();
+      if (!force && now - lastSummaryPersist < 1000) return;
+      lastSummaryPersist = now;
+      const entries = Object.values(summaryMetrics);
+      if (!entries.length) return;
+      const payload = {
+        timestamp: now,
+        summaries: entries
+      };
+      fetch(summaryMetricsEndpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).catch(function() { return; });
+    }
+
+    function loadSummaryMetrics() {
+      fetch(summaryMetricsEndpoint)
+        .then(resp => resp.ok ? resp.json() : null)
+        .then(data => {
+          const entries = data && Array.isArray(data.summaries) ? data.summaries : [];
+          entries.forEach(entry => {
+            if (!entry || !entry.assignment || !entry.route) return;
+            const key = `${entry.assignment}::${entry.route}`;
+            summaryMetrics[key] = {
+              assignment: entry.assignment,
+              route: entry.route,
+              completed: Number(entry.completed) || 0,
+              expired: Number(entry.expired) || 0,
+              pickup_sec_total: Number(entry.pickup_sec_total) || 0,
+              trip_time_min_total: Number(entry.trip_time_min_total) || 0,
+              deadhead_km_total: Number(entry.deadhead_km_total) || 0,
+              cost_total: Number(entry.cost_total) || 0,
+              co2_total: Number(entry.co2_total) || 0
+            };
+          });
+          refreshSummaryTable();
+        })
+        .catch(function() { return; });
+    }
+
+    function getTaxiTypeById(taxiId) {
+      if (!taxiId) return null;
+      const match = fleet.find(v => String(v.id) === String(taxiId));
+      return match ? match.type : null;
+    }
+
+    function getCostPerKmForTaxi(taxiId) {
+      if (!taxiId) return averageCostPerKm();
+      const info = fleetStatic[taxiId] || {};
+      const value = Number(info.consumption_cost);
+      return Number.isFinite(value) ? value : averageCostPerKm();
+    }
+
+    function estimateCO2Kg(taxiId, distanceKm) {
+      if (!Number.isFinite(distanceKm)) return null;
+      const type = (getTaxiTypeById(taxiId) || '').toLowerCase();
+      const isElectric = type.startsWith('el') || type === 'electric';
+      const factor = isElectric ? 0.0 : 0.21;
+      return distanceKm * factor;
+    }
+
+    function getSummaryEntry(assignment, route) {
+      const key = `${assignment}::${route}`;
+      if (!summaryMetrics[key]) {
+        summaryMetrics[key] = {
+          assignment: assignment,
+          route: route,
+          completed: 0,
+          expired: 0,
+          pickup_sec_total: 0,
+          trip_time_min_total: 0,
+          deadhead_km_total: 0,
+          cost_total: 0,
+          co2_total: 0
+        };
+      }
+      return summaryMetrics[key];
+    }
+
+    function updateSummaryMetrics(record) {
+      const assignment = record.assignment_algorithm || assignmentAlgorithm;
+      const route = record.route_algorithm || searchAlgorithm;
+      const entry = getSummaryEntry(assignment, route);
+      if (record.status === 'expired') {
+        entry.expired += 1;
+        persistSummaryMetrics(true);
+        return;
+      }
+      if (record.status !== 'completed') return;
+      entry.completed += 1;
+      if (Number.isFinite(record.pickup_sec)) {
+        entry.pickup_sec_total += record.pickup_sec;
+      }
+      if (Number.isFinite(record.trip_time_min)) {
+        entry.trip_time_min_total += record.trip_time_min;
+      }
+      if (Number.isFinite(record.deadhead_km)) {
+        entry.deadhead_km_total += record.deadhead_km;
+      }
+      if (Number.isFinite(record.cost_eur)) {
+        entry.cost_total += record.cost_eur;
+      }
+      if (Number.isFinite(record.co2_kg)) {
+        entry.co2_total += record.co2_kg;
+      }
+      persistSummaryMetrics(true);
+    }
+
+    function recordRequestMetric(req) {
+      if (!req || !req.request_id) return;
+      if (requestMetricsIndex[req.request_id]) return;
+      if (req.status !== 'completed' && req.status !== 'expired') return;
+      const routeInfo = requestPaths[req.request_id] || {};
+      const tripKm = Number.isFinite(Number(routeInfo.distance_km)) ? Number(routeInfo.distance_km) : null;
+      const deadheadKm = Number.isFinite(Number(req.deadhead_km)) ? Number(req.deadhead_km) : null;
+      const hasKm = tripKm != null || deadheadKm != null;
+      const totalKm = hasKm ? (tripKm || 0) + (deadheadKm || 0) : null;
+      const taxiId = req.assigned_to || null;
+      const costPerKm = getCostPerKmForTaxi(taxiId);
+      const costEur = totalKm != null ? totalKm * costPerKm : null;
+      const pickupSec = (req.pickup_at && req.created_at)
+        ? (req.pickup_at - req.created_at) / 1000
+        : null;
+      const tripTimeMin = (req.pickup_at && req.completed_at)
+        ? (req.completed_at - req.pickup_at) / 60000
+        : null;
+      const routeAlgo = req.route_algorithm || routeInfo.algorithm || searchAlgorithm;
+      const assignmentAlgo = req.assignment_algorithm || assignmentAlgorithm;
+      const completedAt = req.completed_at || req.expired_at || Date.now();
+      const record = {
+        request_id: req.request_id,
+        taxi_id: taxiId,
+        assignment_algorithm: assignmentAlgo,
+        route_algorithm: routeAlgo,
+        status: req.status,
+        created_at: req.created_at,
+        pickup_at: req.pickup_at,
+        completed_at: req.completed_at,
+        expired_at: req.expired_at,
+        pickup_sec: pickupSec,
+        deadhead_km: deadheadKm,
+        distance_km: tripKm,
+        trip_time_min: tripTimeMin,
+        cost_eur: costEur,
+        co2_kg: estimateCO2Kg(taxiId, totalKm),
+        recorded_at: completedAt
+      };
+      requestMetricsIndex[req.request_id] = record;
+      requestMetrics.push(record);
+      updateSummaryMetrics(record);
     }
 
     function storeRequestPath(req) {
@@ -770,8 +1089,13 @@
       const pickup = req.pickup;
       if (!src || !nodeLookup[src] || !pickup || !nodeLookup[pickup]) return;
       let path = null;
-      if (searchAlgorithm !== 'Nenhum') {
-        const info = computeRouteInfo(src, pickup);
+      const storedPickup = Array.isArray(taxi.route_to_pickup) && taxi.route_to_pickup.length >= 2
+        ? taxi.route_to_pickup
+        : null;
+      if (storedPickup && String(storedPickup[0]) === String(src)) {
+        path = storedPickup;
+      } else {
+        const info = computePickupRouteInfo(src, pickup);
         path = info && info.path;
       }
       if (!Array.isArray(path) || path.length < 2) {
@@ -896,6 +1220,8 @@
         dropoff: dropoff.id,
         priority: priority,
         eco: eco,
+        assignment_algorithm: assignmentAlgorithm,
+        route_algorithm: searchAlgorithm,
         created_at: now,
         status: 'pending',
         accepted: false,
@@ -917,7 +1243,7 @@
       const now = Date.now();
       let changed = false;
       requests.forEach(req => {
-        if (req.status !== 'pending' && req.status !== 'assigned') return;
+        if (req.status !== 'pending') return;
         const expired = now - req.created_at >= expirySeconds * 1000;
         if (expired) {
           changed = true;
@@ -936,6 +1262,7 @@
           req.status = 'expired';
           req.expired_at = req.expired_at || now;
           updateRequestStatus(req);
+          recordRequestMetric(req);
         }
       });
       if (changed) {
@@ -974,9 +1301,15 @@
       setTimeout(scheduleNextRequest, delay);
     }
 
+    loadRequestPaths();
+    loadSummaryMetrics();
     scheduleNextRequest();
     refreshRequestsTable();
     setInterval(refreshRequestsTable, 1000);
+    refreshMetricsTable();
+    setInterval(refreshMetricsTable, 2000);
+    refreshSummaryTable();
+    setInterval(refreshSummaryTable, 3000);
     refreshFleetTable(true);
     setInterval(refreshFleetTable, 1000);
 
@@ -1556,8 +1889,32 @@
       activeNodes.delete(nodeId);
       req.pickup_done = true;
       req.pickup_at = req.pickup_at || Date.now();
+      ensureRequestAssignment(req, taxi);
       updateRequestStatus(req);
       persistRequests(true);
+    }
+
+    function ensureRequestAssignment(req, taxi) {
+      if (!req || !taxi) return;
+      if (!req.assigned_to && taxi.id) {
+        req.assigned_to = taxi.id;
+      }
+      if (!req.assignment_algorithm) {
+        req.assignment_algorithm = assignmentAlgorithm;
+      }
+      if (!req.route_algorithm) {
+        req.route_algorithm = searchAlgorithm;
+      }
+      if (req.deadhead_km == null) {
+        const pickupRoute = Array.isArray(taxi.route_to_pickup) ? taxi.route_to_pickup : null;
+        if (pickupRoute && pickupRoute.length >= 2) {
+          const summary = summarizePath(pickupRoute, getCostPerKmForTaxi(taxi.id));
+          if (summary) {
+            if (summary.distanceKm != null) req.deadhead_km = summary.distanceKm;
+            if (summary.timeMin != null) req.deadhead_time_min = summary.timeMin;
+          }
+        }
+      }
     }
 
     function handleTaxiRequests() {
@@ -1598,6 +1955,7 @@
               activeNodes.delete(nodeId);
               requestIndex[reqId].pickup_done = true;
               requestIndex[reqId].pickup_at = requestIndex[reqId].pickup_at || Date.now();
+              ensureRequestAssignment(requestIndex[reqId], taxi);
               updateRequestStatus(requestIndex[reqId]);
               persistRequests(true);
               break;
@@ -1628,6 +1986,7 @@
               req.pickup_at = req.pickup_at || Date.now();
               taxi.occupied = true;
               taxi.state = 'occupied';
+              ensureRequestAssignment(req, taxi);
               applyDropoffRoute(taxi, req);
               updateRequestStatus(req);
               persistRequests(true);
@@ -1663,6 +2022,7 @@
             taxi.waiting_for_route = false;
             req.dropoff_done = true;
             updateRequestStatus(req);
+            recordRequestMetric(req);
             persistRequests(true);
             ensureRefuelRoute(taxi);
           }
