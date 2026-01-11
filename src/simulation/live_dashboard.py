@@ -15,11 +15,7 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from src.simulation.fleet.animate_fleet import (
-    VehicleState,
-    create_vehicle,
-    load_fleet,
-)
+from src.simulation.fleet.animate_fleet import choose_next, load_fleet
 from src.simulation.request_generator import (
     _build_request_candidates,
     _start_state_server,
@@ -136,6 +132,145 @@ def _min_autonomy_for_type(vehicle_type: str) -> float | None:
     return None
 
 
+def _resolve_vehicle_position(
+    vdata: dict,
+    adjacency: Dict[str, List[str]],
+    nodes: Dict[str, dict],
+    rng: random.Random,
+) -> tuple[str, str | None, str | None, float, float, float, float]:
+    current_raw = vdata.get("current") or vdata.get("location_id")
+    current = str(current_raw) if current_raw is not None else ""
+    if current not in nodes:
+        current = rng.choice(list(nodes.keys()))
+
+    previous = vdata.get("previous")
+    previous = str(previous) if previous is not None else None
+
+    target = vdata.get("target")
+    target = str(target) if target is not None else None
+    if target is not None and target not in nodes:
+        target = None
+
+    progress = vdata.get("progress")
+    try:
+        progress_val = float(progress) if progress is not None else None
+    except (TypeError, ValueError):
+        progress_val = None
+    if progress_val is None:
+        progress_val = rng.uniform(0.0, 0.4)
+    progress_val = max(0.0, min(1.0, progress_val))
+
+    speed = vdata.get("speed")
+    try:
+        speed_val = float(speed) if speed is not None else None
+    except (TypeError, ValueError):
+        speed_val = None
+    if speed_val is None:
+        speed_val = rng.uniform(0.2, 0.6)
+    speed_val = max(0.0, min(1.0, speed_val))
+
+    if target is None:
+        target = choose_next(current, previous, adjacency, rng)
+
+    lon = vdata.get("lon")
+    lat = vdata.get("lat")
+    try:
+        lon_val = float(lon) if lon is not None else None
+        lat_val = float(lat) if lat is not None else None
+    except (TypeError, ValueError):
+        lon_val = None
+        lat_val = None
+    if lon_val is None or lat_val is None:
+        base = nodes[current]
+        lon_val = float(base["lon"])
+        lat_val = float(base["lat"])
+        if target and target in nodes:
+            dst = nodes[target]
+            lon_val += (float(dst["lon"]) - lon_val) * progress_val
+            lat_val += (float(dst["lat"]) - lat_val) * progress_val
+
+    return current, target, previous, progress_val, speed_val, lon_val, lat_val
+
+
+def _build_vehicle_payload(
+    vdata: dict,
+    adjacency: Dict[str, List[str]],
+    nodes: Dict[str, dict],
+    rng: random.Random,
+) -> dict:
+    vid_raw = vdata.get("id") or vdata.get("vehicle_id")
+    vid = str(vid_raw) if vid_raw is not None else ""
+    vtype = vdata.get("type") or vdata.get("vehicle_type", "unknown")
+    capacity = vdata.get("capacity")
+    autonomy_max = vdata.get("autonomy_max")
+    min_autonomy = vdata.get("min_autonomy")
+    if min_autonomy is None:
+        min_autonomy = _min_autonomy_for_type(vtype)
+    initial_autonomy = vdata.get("initial_autonomy")
+    if initial_autonomy is None:
+        initial_autonomy = vdata.get("autonomy_current") or vdata.get("current_autonomy")
+    base_consumption = vdata.get("base_consumption")
+    consumption_cost = vdata.get("consumption_cost", vdata.get("cost_per_km"))
+    current, target, previous, progress, speed, lon, lat = _resolve_vehicle_position(
+        vdata, adjacency, nodes, rng
+    )
+    occupied = bool(vdata.get("occupied", False))
+    request_id = vdata.get("request_id")
+    state = vdata.get("state")
+    if not state:
+        if occupied:
+            state = "occupied"
+        elif request_id:
+            state = "assigned"
+        else:
+            state = "idle"
+    route = vdata.get("route") or []
+    route_to_pickup = vdata.get("route_to_pickup") or []
+    route_to_dropoff = vdata.get("route_to_dropoff") or []
+    route_phase = vdata.get("route_phase")
+    route_index = vdata.get("route_index")
+    try:
+        route_index_val = int(route_index) if route_index is not None else 0
+    except (TypeError, ValueError):
+        route_index_val = 0
+    current_speed_kph = vdata.get("current_speed_kph")
+    current_autonomy = vdata.get("current_autonomy")
+    if current_autonomy is None:
+        current_autonomy = initial_autonomy
+    consumption = vdata.get("consumption")
+    if consumption is None:
+        consumption = base_consumption
+
+    return {
+        "id": vid,
+        "type": vtype,
+        "capacity": capacity,
+        "autonomy_max": autonomy_max,
+        "min_autonomy": min_autonomy,
+        "initial_autonomy": initial_autonomy,
+        "base_consumption": base_consumption,
+        "consumption_cost": consumption_cost,
+        "occupied": occupied,
+        "request_id": request_id,
+        "state": state,
+        "route": route,
+        "route_to_pickup": route_to_pickup,
+        "route_to_dropoff": route_to_dropoff,
+        "route_phase": route_phase,
+        "route_index": route_index_val,
+        "current_speed_kph": current_speed_kph,
+        "current_autonomy": current_autonomy,
+        "consumption": consumption,
+        "lon": lon,
+        "lat": lat,
+        "current": current,
+        "target": target,
+        "previous": previous,
+        "progress": progress,
+        "speed": speed,
+    }
+
+
 def encode_icon(path: str) -> str:
     """Return a base64 data URL for the PNG icon."""
     with open(path, "rb") as f:
@@ -185,31 +320,27 @@ def main() -> None:
     consumption_mult = st.sidebar.slider("Multiplicador de consumo", 0.5, 3.0, 1.0)
     st.sidebar.markdown("### Atribuição automática")
     auto_assign = st.sidebar.checkbox("Ativar atribuição automática", True)
+    assignment_algorithms = ["greedy", "astar"]
     algo_choice = st.sidebar.selectbox(
         "Estratégia de atribuição",
-        ["greedy", "astar"],
+        assignment_algorithms,
         index=0,
     )
     assign_speed = st.sidebar.slider("Velocidade média (km/h) para ETA", 10, 80, 30)
     assign_interval = st.sidebar.slider("Intervalo da atribuição (s)", 0.5, 5.0, 1.5)
     st.sidebar.markdown("### Algoritmo de rota (pickup -> dropoff)")
-    route_algo = st.sidebar.selectbox("Algoritmo de rota", ["astar", "bfs", "dfs"], index=0)
+    route_algorithms = ["astar", "bfs", "dfs"]
+    route_algo = st.sidebar.selectbox("Algoritmo de rota", route_algorithms, index=0)
     min_interval = st.sidebar.slider("Intervalo mínimo (s)", 1, 60, 10)
     max_interval = st.sidebar.slider("Intervalo máximo (s)", 5, 60, 30)
     expiry_seconds = st.sidebar.slider("Expiração (s)", 30, 900, 300)
     max_active = st.sidebar.slider("Máx. pedidos ativos", 2, 200, 40)
     running = st.sidebar.checkbox("Animar", True)
 
-    algo_changed = False
     prev_assignment_algo = st.session_state.get("assignment_algo")
-    prev_route_algo = st.session_state.get("route_algo_choice")
-    if prev_assignment_algo is not None and prev_assignment_algo != algo_choice:
-        algo_changed = True
-    if prev_route_algo is not None and prev_route_algo != route_algo:
-        algo_changed = True
     st.session_state.assignment_algo = algo_choice
     st.session_state.route_algo_choice = route_algo
-    if algo_changed:
+    if prev_assignment_algo is not None and prev_assignment_algo != algo_choice:
         stop_event = st.session_state.get("assign_stop")
         if stop_event:
             stop_event.set()
@@ -232,43 +363,15 @@ def main() -> None:
     # Initialise vehicles once
     if "vehicles" not in st.session_state:
         rng = random.Random(42)
-        vehicles: List[VehicleState] = []
+        vehicles: List[dict] = []
 
         for vdata in fleet_data:
-            vid = str(vdata.get("vehicle_id"))
-            start = str(vdata.get("location_id"))
-            vtype = vdata.get("vehicle_type", "unknown")
-            capacity = vdata.get("capacity")
-            autonomy_max = vdata.get("autonomy_max")
-            min_autonomy = vdata.get("min_autonomy")
-            if min_autonomy is None:
-                min_autonomy = _min_autonomy_for_type(vtype)
-            initial_autonomy = vdata.get("initial_autonomy")
-            if initial_autonomy is None:
-                initial_autonomy = vdata.get("autonomy_current")
-            base_consumption = vdata.get("base_consumption")
-            consumption_cost = vdata.get("consumption_cost", vdata.get("cost_per_km"))
-            vehicles.append(
-                create_vehicle(
-                    vid,
-                    start,
-                    vtype,
-                    capacity,
-                    autonomy_max,
-                    min_autonomy,
-                    initial_autonomy,
-                    base_consumption,
-                    consumption_cost,
-                    adjacency,
-                    nodes,
-                    rng,
-                )
-            )
+            vehicles.append(_build_vehicle_payload(vdata, adjacency, nodes, rng))
 
         st.session_state.vehicles = vehicles
         st.session_state.rng = rng
 
-    vehicles: List[VehicleState] = st.session_state.vehicles
+    vehicles: List[dict] = st.session_state.vehicles
     rng: random.Random = st.session_state.rng  # noqa: F841
 
     # Start/stop assignment thread
@@ -348,29 +451,7 @@ def main() -> None:
     adjacency_payload = adjacency
 
     vehicle_source = vehicles[:taxi_count]
-
-    vehicle_payload = [
-        {
-            "id": v.vehicle_id,
-            "type": v.vehicle_type,
-            "capacity": v.capacity,
-            "autonomy_max": v.autonomy_max,
-            "min_autonomy": v.min_autonomy,
-            "initial_autonomy": v.initial_autonomy,
-            "base_consumption": v.base_consumption,
-            "consumption_cost": v.consumption_cost,
-            "occupied": False,
-            "request_id": None,
-            "current": v.current,
-            "target": v.target,
-            "previous": v.previous,
-            "progress": v.progress,
-            "speed": v.speed,
-            "lon": v.lon,
-            "lat": v.lat,
-        }
-        for v in vehicle_source
-    ]
+    vehicle_payload = vehicle_source
 
     # Seed fleet state file with current selection so the assignment loop/JS sync use the same count.
     fleet_state_path = Path("data/fleet_state.json")
@@ -412,6 +493,18 @@ def main() -> None:
     fleet_port = _start_state_server("data/fleet_state.json", "/fleet", 8776)
     traffic_port = _start_state_server("data/traffic_state.json", "/traffic", 8786)
     request_paths_port = _start_state_server("data/request_path.json", "/request_paths", 8796)
+    summary_metrics_path = Path("data/summary_metrics.json")
+    if not summary_metrics_path.exists():
+        summary_metrics_path.write_text(
+            json.dumps(
+                {"timestamp": int(time.time() * 1000), "summaries": []},
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+    summary_metrics_port = _start_state_server(
+        "data/summary_metrics.json", "/summary_metrics", 8806
+    )
 
     if min_interval > max_interval:
         min_interval, max_interval = max_interval, min_interval
@@ -419,6 +512,7 @@ def main() -> None:
 
     # Local icons encoded as base64 + payload for the HTML
     search_algorithm = "A*" if route_algo == "astar" else route_algo.upper()
+    route_algorithms_label = ["A*", "BFS", "DFS"]
     html_payload = {
         "nodes": node_payload,
         "edges": edge_payload,
@@ -434,6 +528,10 @@ def main() -> None:
         "requests_port": requests_port,
         "traffic_port": traffic_port,
         "request_paths_port": request_paths_port,
+        "summary_metrics_port": summary_metrics_port,
+        "assignment_algorithm": algo_choice,
+        "assignment_algorithms": assignment_algorithms,
+        "route_algorithms": route_algorithms_label,
         "requests_cfg": {
             "min_interval": float(min_interval),
             "max_interval": float(max_interval),
@@ -500,16 +598,38 @@ def main() -> None:
       padding-right: 4px;
       margin: 0 0 12px;
     }
+    #metrics-table-wrapper {
+      max-height: 220px;
+      overflow-y: auto;
+      padding-right: 4px;
+      margin-top: 8px;
+    }
+    #summary-table-wrapper {
+      max-height: 240px;
+      overflow-y: auto;
+      padding-right: 4px;
+      margin-top: 8px;
+    }
     #requests-title { font-weight: 600; margin-bottom: 8px; }
     #fleet-title { font-weight: 600; margin: 18px 0 8px; }
+    #metrics-title { font-weight: 600; margin: 18px 0 8px; }
+    #summary-title { font-weight: 600; margin: 18px 0 8px; }
     #requests-table { width: 100%%; border-collapse: collapse; font-size: 14px; }
     #fleet-table { width: 100%%; border-collapse: collapse; font-size: 14px; }
+    #metrics-table { width: 100%%; border-collapse: collapse; font-size: 13px; }
+    #summary-table { width: 100%%; border-collapse: collapse; font-size: 13px; }
     #requests-table thead tr { border-bottom: 1px solid #2f2f2f; text-align: left; }
     #fleet-table thead tr { border-bottom: 1px solid #2f2f2f; text-align: left; }
+    #metrics-table thead tr { border-bottom: 1px solid #2f2f2f; text-align: left; }
+    #summary-table thead tr { border-bottom: 1px solid #2f2f2f; text-align: left; }
     #requests-table th, #requests-table td { padding: 6px 8px; }
     #fleet-table th, #fleet-table td { padding: 6px 8px; }
+    #metrics-table th, #metrics-table td { padding: 6px 8px; }
+    #summary-table th, #summary-table td { padding: 6px 8px; }
     #requests-empty { opacity: 0.7; margin-top: 6px; }
     #fleet-empty { opacity: 0.7; margin-top: 6px; margin-bottom: 8px; }
+    #metrics-empty { opacity: 0.7; margin-top: 6px; }
+    #summary-empty { opacity: 0.7; margin-top: 6px; }
   </style>
 </head>
 <body>
@@ -558,6 +678,47 @@ def main() -> None:
         </table>
         <div id="requests-empty">Sem pedidos ativos.</div>
       </div>
+      <div id="metrics-title">Histórico de pedidos</div>
+      <div id="metrics-table-wrapper">
+        <table id="metrics-table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Táxi</th>
+              <th>Atribuição</th>
+              <th>Rota</th>
+              <th>Estado</th>
+              <th>Tempo até pickup (s)</th>
+              <th>Km s/ passageiro</th>
+              <th>Dist. (km)</th>
+              <th>Tempo viagem (min)</th>
+              <th>Custo (€)</th>
+              <th>CO2 (kg)</th>
+            </tr>
+          </thead>
+          <tbody id="metrics-table-body"></tbody>
+        </table>
+        <div id="metrics-empty">Sem pedidos concluídos.</div>
+      </div>
+      <div id="summary-title">Resumo por algoritmos</div>
+      <div id="summary-table-wrapper">
+        <table id="summary-table">
+          <thead>
+            <tr>
+              <th>Atribuição</th>
+              <th>Rota</th>
+              <th>Tempo médio pickup (s)</th>
+              <th>Ocupação (%%)</th>
+              <th>Custos (€)</th>
+              <th>CO2 (kg)</th>
+              <th>Não atendidos</th>
+              <th>Km s/ passageiros</th>
+            </tr>
+          </thead>
+          <tbody id="summary-table-body"></tbody>
+        </table>
+        <div id="summary-empty">Sem dados agregados.</div>
+      </div>
     </div>
   </div>
   <script src="data:text/javascript;base64,%(js_b64)s"></script>
@@ -566,7 +727,7 @@ def main() -> None:
 """ % {"js_b64": js_b64}
 
 
-    html(html_template, height=1200, scrolling=False)
+    html(html_template, height=1700, scrolling=False)
 
 
 if __name__ == "__main__":

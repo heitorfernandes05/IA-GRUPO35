@@ -1,0 +1,71 @@
+{
+  "timestamp": 1768157289622,
+  "summaries": [
+    {
+      "assignment": "greedy",
+      "route": "A*",
+      "completed": 5,
+      "expired": 0,
+      "pickup_sec_total": 680.68,
+      "trip_time_min_total": 15.921983333333333,
+      "deadhead_km_total": 4.753239529148489,
+      "cost_total": 4.279381141269479,
+      "co2_total": 2.4530428203416585
+    },
+    {
+      "assignment": "greedy",
+      "route": "BFS",
+      "completed": 0,
+      "expired": 0,
+      "pickup_sec_total": 0,
+      "trip_time_min_total": 0,
+      "deadhead_km_total": 0,
+      "cost_total": 0,
+      "co2_total": 0
+    },
+    {
+      "assignment": "greedy",
+      "route": "DFS",
+      "completed": 0,
+      "expired": 0,
+      "pickup_sec_total": 0,
+      "trip_time_min_total": 0,
+      "deadhead_km_total": 0,
+      "cost_total": 0,
+      "co2_total": 0
+    },
+    {
+      "assignment": "astar",
+      "route": "A*",
+      "completed": 0,
+      "expired": 0,
+      "pickup_sec_total": 0,
+      "trip_time_min_total": 0,
+      "deadhead_km_total": 0,
+      "cost_total": 0,
+      "co2_total": 0
+    },
+    {
+      "assignment": "astar",
+      "route": "BFS",
+      "completed": 0,
+      "expired": 0,
+      "pickup_sec_total": 0,
+      "trip_time_min_total": 0,
+      "deadhead_km_total": 0,
+      "cost_total": 0,
+      "co2_total": 0
+    },
+    {
+      "assignment": "astar",
+      "route": "DFS",
+      "completed": 0,
+      "expired": 0,
+      "pickup_sec_total": 0,
+      "trip_time_min_total": 0,
+      "deadhead_km_total": 0,
+      "cost_total": 0,
+      "co2_total": 0
+    }
+  ]
+}
