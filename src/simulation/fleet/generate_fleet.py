@@ -49,12 +49,12 @@ def generate_fleet(nodes: dict, count: int = 10) -> List[Vehicle]:
         if vehicle_type == "elétrico":
             autonomy_max = rng.uniform(200.0, 250.0)
             min_autonomy = MIN_AUTONOMY_ELECTRIC
-            base_consumption = rng.uniform(0.3, 0.5)
+            base_consumption = rng.uniform(0.22, 0.35)
             consumption_cost = rng.uniform(0.08, 0.16)
         else:
             autonomy_max = rng.uniform(250.0, 300.0)
             min_autonomy = MIN_AUTONOMY_COMBUSTION
-            base_consumption = rng.uniform(0.14, 0.24)
+            base_consumption = rng.uniform(0.10, 0.18)
             consumption_cost = rng.uniform(0.18, 0.35)
 
         if rng.random() < 0.4:

@@ -232,6 +232,8 @@ def _score_pair(
         return None
     if taxi.occupied:
         return None
+    if request.eco_pref and not taxi.vehicle_type.lower().startswith("el"):
+        return None
 
     if to_pickup_time is not None:
         eta_min = to_pickup_time
