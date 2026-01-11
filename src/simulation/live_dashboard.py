@@ -335,7 +335,7 @@ def main() -> None:
     assign_speed = st.sidebar.slider("Velocidade média (km/h) para ETA", 10, 80, 30)
     assign_interval = st.sidebar.slider("Intervalo da atribuição (s)", 0.5, 5.0, 1.5)
     st.sidebar.markdown("### Algoritmo de rota (pickup -> dropoff)")
-    route_algorithms = ["astar", "bfs", "dfs"]
+    route_algorithms = ["astar", "bfs", "dfs", "greedy"]
     route_algo = st.sidebar.selectbox("Algoritmo de rota", route_algorithms, index=0)
     min_interval = st.sidebar.slider("Intervalo mínimo (s)", 1, 60, 10)
     max_interval = st.sidebar.slider("Intervalo máximo (s)", 5, 60, 30)
@@ -518,7 +518,7 @@ def main() -> None:
 
     # Local icons encoded as base64 + payload for the HTML
     search_algorithm = "A*" if route_algo == "astar" else route_algo.upper()
-    route_algorithms_label = ["A*", "BFS", "DFS"]
+    route_algorithms_label = ["A*", "BFS", "DFS", "GREEDY"]
     html_payload = {
         "nodes": node_payload,
         "edges": edge_payload,
@@ -566,7 +566,7 @@ def main() -> None:
 
     assets_dir = Path("src/simulation/assets")
     algo_dir = assets_dir / "algorithms"
-    algo_files = ["search_utils.js", "bfs.js", "dfs.js", "astar.js"]
+    algo_files = ["search_utils.js", "bfs.js", "dfs.js", "greedy.js", "astar.js"]
     algo_chunks = [
         (algo_dir / name).read_text(encoding="utf-8") for name in algo_files
     ]
@@ -670,6 +670,7 @@ def main() -> None:
               <th>ID</th>
               <th>Prioridade</th>
               <th>Eco</th>
+              <th>Passageiros</th>
               <th>Estado</th>
               <th>Pickup</th>
               <th>Dropoff</th>

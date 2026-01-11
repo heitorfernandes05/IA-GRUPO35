@@ -20,8 +20,6 @@ from src.greedy_assignment import (
     load_traffic_speeds,
 )
 from src import astar as astar_mod
-from src import bfs as bfs_mod
-from src import dfs as dfs_mod
 
 
 def _load_graph(path: Path) -> tuple[Dict[str, dict], Iterable[dict], nx.DiGraph]:
@@ -140,51 +138,6 @@ def _edge_time_min(
             pass
     length = _edge_length_km(graph, nodes, src, dst)
     return (length / max(avg_speed_kph, 1e-3)) * 60.0
-
-
-def _route_with_algorithm(
-    algo: str,
-    nodes: Dict[str, dict],
-    adjacency: Dict[str, List[str]],
-    graph: nx.DiGraph,
-    src: str,
-    dst: str,
-) -> List[str]:
-    if algo == "bfs":
-        return bfs_mod.bfs_path(adjacency, src, dst)
-    if algo == "dfs":
-        return dfs_mod.dfs_path(adjacency, src, dst)
-    if algo == "astar":
-        def edge_cost(u: str, v: str) -> float:
-            data = graph.get_edge_data(u, v, default={})
-            length = data.get("length_km")
-            if length is None:
-                nu = nodes.get(u, {})
-                nv = nodes.get(v, {})
-                return _haversine_km(nu.get("lat", 0), nu.get("lon", 0), nv.get("lat", 0), nv.get("lon", 0))
-            try:
-                return float(length)
-            except (TypeError, ValueError):
-                return 1.0
-
-        def heuristic(n: str, goal: str) -> float:
-            nu = nodes.get(n, {})
-            ng = nodes.get(goal, {})
-            return _haversine_km(nu.get("lat", 0), nu.get("lon", 0), ng.get("lat", 0), ng.get("lon", 0))
-
-        return astar_mod.astar_path(adjacency, src, dst, edge_cost=edge_cost, heuristic=heuristic)
-    return _shortest_path(graph, src, dst)
-
-
-def _normalize_route_algo(raw: str) -> str:
-    if not raw:
-        return "astar"
-    value = raw.strip().lower()
-    if value in {"a*", "astar"}:
-        return "astar"
-    if value in {"bfs", "dfs"}:
-        return value
-    return "astar"
 
 
 def _normalize_assignment_algo(raw: str) -> str:
@@ -359,7 +312,6 @@ def _apply_assignments(
     assignment_algo: str,
     avg_speed_kph: float,
 ) -> bool:
-    route_algo = _normalize_route_algo(route_algo)
     fleet_by_id = {v.get("id") or v.get("vehicle_id"): v for v in fleet}
     request_by_id = {r.get("request_id"): r for r in requests}
     changed = False
