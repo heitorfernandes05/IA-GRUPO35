@@ -15,6 +15,8 @@ from src.greedy_assignment import (
     greedy_assign_requests,
     load_traffic_speeds,
 )
+from src.hill_climbing_assignment import hill_climb_assign_requests
+from src.simulated_annealing_assignment import simulated_annealing_assign_requests
 
 
 def _load_nodes(path: Path) -> dict:
@@ -79,6 +81,12 @@ def main() -> None:
         help="Se definido, inclui pedidos em andamento no matching.",
     )
     parser.add_argument("--traffic", type=Path, default=Path("data/traffic_state.json"))
+    parser.add_argument(
+        "--algo",
+        choices=["greedy", "hill_climbing", "simulated_annealing"],
+        default="greedy",
+        help="Algoritmo de atribuição.",
+    )
     args = parser.parse_args()
 
     nodes, edges = _load_nodes(args.graph)
@@ -87,9 +95,18 @@ def main() -> None:
     fleet = _load_fleet(args.fleet_state)
     requests = _load_requests(args.requests_state, only_pending=not args.include_ongoing)
 
-    assignments = greedy_assign_requests(
-        fleet, requests, nodes, avg_speed_kph=args.avg_speed, graph=graph
-    )
+    if args.algo == "hill_climbing":
+        assignments = hill_climb_assign_requests(
+            fleet, requests, nodes, avg_speed_kph=args.avg_speed, graph=graph
+        )
+    elif args.algo == "simulated_annealing":
+        assignments = simulated_annealing_assign_requests(
+            fleet, requests, nodes, avg_speed_kph=args.avg_speed, graph=graph
+        )
+    else:
+        assignments = greedy_assign_requests(
+            fleet, requests, nodes, avg_speed_kph=args.avg_speed, graph=graph
+        )
 
     if not assignments:
         print("Nenhuma atribuição encontrada.")

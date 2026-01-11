@@ -25,7 +25,6 @@ from src.simulation.request_generator import (
     _start_state_server,
     write_request_candidates,
 )
-from src.simulation.request_router import start_request_router
 from src.simulation.traffic_simulation import start_traffic_writer
 from scripts.assignment_loop import assignment_loop_thread
 
@@ -176,26 +175,18 @@ def main() -> None:
     auto_assign = st.sidebar.checkbox("Ativar atribuição automática", True)
     algo_choice = st.sidebar.selectbox(
         "Estratégia de atribuição",
-        ["greedy"],
+        ["greedy", "hill_climbing", "simulated_annealing", "informed_search"],
         index=0,
     )
     assign_speed = st.sidebar.slider("Velocidade média (km/h) para ETA", 10, 80, 30)
     assign_interval = st.sidebar.slider("Intervalo da atribuição (s)", 0.5, 5.0, 1.5)
-    st.sidebar.markdown("### Pedidos")
-    search_algorithm = st.sidebar.selectbox(
-        "Algoritmo de procura",
-        ["Nenhum", "BFS", "DFS", "A*"],
-        index=0,
-    )
+    st.sidebar.markdown("### Algoritmo de rota (pickup -> dropoff)")
+    route_algo = st.sidebar.selectbox("Algoritmo de rota", ["astar", "bfs", "dfs"], index=0)
     min_interval = st.sidebar.slider("Intervalo mínimo (s)", 1, 60, 10)
     max_interval = st.sidebar.slider("Intervalo máximo (s)", 5, 60, 30)
     expiry_seconds = st.sidebar.slider("Expiração (s)", 30, 900, 300)
     max_active = st.sidebar.slider("Máx. pedidos ativos", 2, 200, 40)
     running = st.sidebar.checkbox("Animar", True)
-
-    Path("data/algorithm_state.json").write_text(
-        json.dumps({"algorithm": search_algorithm}, indent=2, ensure_ascii=False)
-    )
 
     graph_path = Path("data/filtered_graph.json")
     if not fleet_data:
@@ -380,10 +371,6 @@ def main() -> None:
     if "traffic_writer_started" not in st.session_state:
         start_traffic_writer(str(graph_path), output_path="data/traffic_state.json")
         st.session_state.traffic_writer_started = True
-
-    if "request_router_started" not in st.session_state:
-        start_request_router(str(graph_path))
-        st.session_state.request_router_started = True
 
     requests_port = _start_state_server("data/requests_state.json", "/requests", 8766)
     fleet_port = _start_state_server("data/fleet_state.json", "/fleet", 8776)
