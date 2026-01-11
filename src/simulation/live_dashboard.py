@@ -175,7 +175,7 @@ def main() -> None:
     auto_assign = st.sidebar.checkbox("Ativar atribuição automática", True)
     algo_choice = st.sidebar.selectbox(
         "Estratégia de atribuição",
-        ["greedy", "hill_climbing", "simulated_annealing", "informed_search"],
+        ["greedy"],
         index=0,
     )
     assign_speed = st.sidebar.slider("Velocidade média (km/h) para ETA", 10, 80, 30)

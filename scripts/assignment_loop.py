@@ -18,13 +18,9 @@ from src.greedy_assignment import (
     greedy_assign_requests,
     load_traffic_speeds,
 )
-from src.hill_climbing_assignment import hill_climb_assign_requests
-from src.simulated_annealing_assignment import simulated_annealing_assign_requests
-from src.informed_assignment import informed_assign_requests
 from src import astar as astar_mod
 from src import bfs as bfs_mod
 from src import dfs as dfs_mod
-from src.simulated_annealing_assignment import simulated_annealing_assign_requests
 
 
 def _load_graph(path: Path) -> tuple[Dict[str, dict], Iterable[dict], nx.DiGraph]:
@@ -109,6 +105,17 @@ def _route_with_algorithm(
     return _shortest_path(graph, src, dst)
 
 
+def _normalize_route_algo(raw: str) -> str:
+    if not raw:
+        return "astar"
+    value = raw.strip().lower()
+    if value in {"a*", "astar"}:
+        return "astar"
+    if value in {"bfs", "dfs"}:
+        return value
+    return "astar"
+
+
 def _eligible_taxis(fleet: List[dict]) -> List[Taxi]:
     taxis: List[Taxi] = []
     for v in fleet:
@@ -163,6 +170,7 @@ def _apply_assignments(
     adjacency: Dict[str, List[str]],
     route_algo: str,
 ) -> bool:
+    route_algo = _normalize_route_algo(route_algo)
     changed = False
     fleet_by_id = {v.get("id") or v.get("vehicle_id"): v for v in fleet}
     request_by_id = {r.get("request_id"): r for r in requests}
@@ -174,8 +182,9 @@ def _apply_assignments(
         # skip if already tied to another request
         if taxi.get("request_id"):
             continue
-        # Trajeto táxi -> pickup usa o caminho dirigido mais curto (como no matching).
-        route_pickup = _shortest_path(graph, taxi.get("current"), req.get("pickup"))
+        route_pickup = _route_with_algorithm(
+            route_algo, nodes, adjacency, graph, taxi.get("current"), req.get("pickup")
+        )
         route_dropoff = _route_with_algorithm(
             route_algo, nodes, adjacency, graph, req.get("pickup"), req.get("dropoff")
         )
@@ -200,10 +209,12 @@ def _apply_assignments(
 
 def run_assignment_once(
     nodes: Dict[str, dict],
+    adjacency: Dict[str, List[str]],
     graph: nx.DiGraph,
     fleet_path: Path,
     requests_path: Path,
     avg_speed_kph: float,
+    route_algo: str,
 ) -> bool:
     """Single pass: load states, assign, and persist."""
     fleet = _load_fleet(fleet_path)
@@ -216,7 +227,15 @@ def run_assignment_once(
     assignments = greedy_assign_requests(
         taxis, pending, nodes, avg_speed_kph=avg_speed_kph, graph=graph
     )
-    changed = _apply_assignments(fleet, requests, assignments, graph)
+    changed = _apply_assignments(
+        fleet,
+        requests,
+        assignments,
+        graph,
+        nodes,
+        adjacency,
+        route_algo,
+    )
     if not changed:
         return False
 
@@ -254,77 +273,15 @@ def assignment_loop_thread(
         try:
             speeds = load_traffic_speeds("data/traffic_state.json")
             graph = apply_traffic_to_graph(build_directed_graph(nodes, edges), speeds)
-            if algorithm in {"hill_climbing", "simulated_annealing"}:
-                fleet = _load_fleet(fleet_state)
-                requests, active_nodes = _load_requests(requests_state)
-                taxis = _eligible_taxis(fleet)
-                pending = _pending_requests(requests)
-                if taxis and pending:
-                    if algorithm == "hill_climbing":
-                        assigns = hill_climb_assign_requests(
-                            taxis,
-                            pending,
-                            nodes,
-                            avg_speed_kph=avg_speed_kph,
-                            graph=graph,
-                        )
-                    else:
-                        assigns = simulated_annealing_assign_requests(
-                            taxis,
-                            pending,
-                            nodes,
-                            avg_speed_kph=avg_speed_kph,
-                            graph=graph,
-                        )
-                    changed = _apply_assignments(fleet, requests, assigns, graph, nodes, adjacency, route_algo)
-                    if changed:
-                        now = int(time.time() * 1000)
-                        Path(fleet_state).write_text(
-                            json.dumps({"timestamp": now, "vehicles": fleet}, indent=2, ensure_ascii=False)
-                        )
-                        Path(requests_state).write_text(
-                            json.dumps(
-                                {
-                                    "timestamp": now,
-                                    "requests": requests,
-                                    "active_nodes": active_nodes,
-                                },
-                                indent=2,
-                                ensure_ascii=False,
-                            )
-                        )
-            elif algorithm == "informed_search":
-                fleet = _load_fleet(fleet_state)
-                requests, active_nodes = _load_requests(requests_state)
-                taxis = _eligible_taxis(fleet)
-                pending = _pending_requests(requests)
-                if taxis and pending:
-                    assigns = informed_assign_requests(
-                        taxis,
-                        pending,
-                        nodes,
-                        avg_speed_kph=avg_speed_kph,
-                        graph=graph,
-                    )
-                    changed = _apply_assignments(fleet, requests, assigns, graph, nodes, adjacency, route_algo)
-                    if changed:
-                        now = int(time.time() * 1000)
-                        Path(fleet_state).write_text(
-                            json.dumps({"timestamp": now, "vehicles": fleet}, indent=2, ensure_ascii=False)
-                        )
-                        Path(requests_state).write_text(
-                            json.dumps(
-                                {
-                                    "timestamp": now,
-                                    "requests": requests,
-                                    "active_nodes": active_nodes,
-                                },
-                                indent=2,
-                                ensure_ascii=False,
-                            )
-                        )
-            else:
-                run_assignment_once(nodes, graph, fleet_state, requests_state, avg_speed_kph)
+            run_assignment_once(
+                nodes,
+                adjacency,
+                graph,
+                fleet_state,
+                requests_state,
+                avg_speed_kph,
+                route_algo,
+            )
         except Exception:
             # ignore and keep trying
             pass
@@ -346,6 +303,8 @@ def main() -> None:
     args = parser.parse_args()
 
     nodes, edges, _ = _load_graph(args.graph)
+    adjacency = _build_adjacency(edges)
+    route_algo = "astar"
 
     while True:
         try:
@@ -364,7 +323,15 @@ def main() -> None:
             assignments = greedy_assign_requests(
                 taxis, pending, nodes, avg_speed_kph=args.avg_speed, graph=graph
             )
-            changed = _apply_assignments(fleet, requests, assignments, graph)
+            changed = _apply_assignments(
+                fleet,
+                requests,
+                assignments,
+                graph,
+                nodes,
+                adjacency,
+                route_algo,
+            )
             if changed:
                 now = int(time.time() * 1000)
                 Path(args.fleet_state).write_text(

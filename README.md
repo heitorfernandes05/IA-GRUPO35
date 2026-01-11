@@ -45,7 +45,6 @@ IA-GRUPOX/
 │   ├── entities.py
 │   ├── cost_functions.py
 │   ├── uninformed_search.py
-│   ├── informed_search.py
 │   ├── heuristics.py
 │   ├── evaluation.py
 │   ├── main.py
