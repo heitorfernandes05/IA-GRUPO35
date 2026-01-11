@@ -281,6 +281,7 @@
         tr.innerHTML =
           `<td>${row.id}</td>` +
           `<td>${row.priority}</td>` +
+          `<td>${row.eco}</td>` +
           `<td>${row.status}</td>` +
           `<td>${row.pickup}</td>` +
           `<td>${row.dropoff}</td>` +
@@ -313,6 +314,7 @@
           return {
             id: req.request_id || '—',
             priority: req.priority || 'normal',
+            eco: req.eco ? 'sim' : 'nao',
             status: req.status || 'pending',
             pickup: pickupLabel,
             dropoff: dropoffLabel,
@@ -361,9 +363,10 @@
       const now = Date.now();
       if (!force && now - lastFleetTableUpdate < 1000) return;
       lastFleetTableUpdate = now;
+      const assignedByTaxi = buildAssignedByTaxi();
       const rows = fleet.map(taxi => {
-        const stateRaw = taxi.state || (taxi.occupied ? 'occupied' : (taxi.request_id ? 'assigned' : 'idle'));
-        const reqId = taxi.request_id || null;
+        const reqId = taxi.request_id || assignedByTaxi.get(String(taxi.id)) || null;
+        const stateRaw = taxi.state || (taxi.occupied ? 'occupied' : (reqId ? 'assigned' : 'idle'));
         let stateLabel = stateRaw;
         if (stateRaw === 'assigned' && reqId) {
           stateLabel = `assigned (${reqId})`;
@@ -432,8 +435,24 @@
           if (!data || !Array.isArray(data.requests)) return;
           requests = data.requests;
           requestIndex = {};
-          requests.forEach(r => { requestIndex[r.request_id] = r; });
+          requests.forEach(r => {
+            if (r.eco == null) r.eco = false;
+            requestIndex[r.request_id] = r;
+          });
           syncActiveNodesFromRequests();
+          let updatedRoutes = false;
+          requests.forEach(req => {
+            if (!Array.isArray(req.route_to_dropoff) || req.route_to_dropoff.length < 2) {
+              attachRequestRoute(req);
+              if (Array.isArray(req.route_to_dropoff) && req.route_to_dropoff.length >= 2) {
+                updatedRoutes = true;
+              }
+            }
+          });
+          if (updatedRoutes) {
+            persistRequests(true);
+          }
+          applyAssignedRequestsToFleet();
           refreshRequestsTable();
         })
         .catch(function() { return; });
@@ -507,6 +526,7 @@
             merged.push(base);
           });
           fleet = merged;
+          applyAssignedRequestsToFleet();
           reconcileAssignments();
           refreshFleetTable(true);
           updateTaxiLayers();
@@ -522,9 +542,12 @@
       if (typeof v.occupied !== 'boolean') v.occupied = false;
       if (v.capacity == null) v.capacity = null;
       if (v.current_speed_kph == null) v.current_speed_kph = null;
+      if (v.min_autonomy == null) {
+        v.min_autonomy = isElectricTaxi(v) ? 40 : 35;
+      }
       const staticInfo = fleetStatic[v.id] || {};
       if (staticInfo.base_consumption == null) {
-        staticInfo.base_consumption = (v.type === 'elétrico' || v.type === 'electric') ? 0.18 : 0.09;
+        staticInfo.base_consumption = (v.type === 'elétrico' || v.type === 'electric') ? 0.12 : 0.06;
       }
       if (staticInfo.consumption_cost == null) {
         staticInfo.consumption_cost = (v.type === 'elétrico' || v.type === 'electric') ? 0.12 : 0.25;
@@ -557,7 +580,25 @@
     let lastPersist = 0;
     const requestPaths = {};
     let lastRequestPathPersist = 0;
-    const pickupRadiusMeters = 25;
+    const arrivalRadiusMeters = 8;
+    const arrivalProgressThreshold = 0.98;
+
+    function hasArrivedAtNode(vehicle, nodeId) {
+      if (!vehicle || nodeId == null) return false;
+      const key = String(nodeId);
+      const node = nodeLookup[key];
+      if (!node) return false;
+      if (vehicle.current != null && String(vehicle.current) === key) return true;
+      if (vehicle.target != null && String(vehicle.target) === key) {
+        const progress = typeof vehicle.progress === 'number' ? vehicle.progress : 0;
+        if (progress >= arrivalProgressThreshold) return true;
+        if (vehicle.lat != null && vehicle.lon != null) {
+          const dist = distanceMeters(vehicle.lat, vehicle.lon, node.lat, node.lon);
+          return dist <= arrivalRadiusMeters;
+        }
+      }
+      return false;
+    }
 
     function persistRequests(force) {
       const now = Date.now();
@@ -632,34 +673,38 @@
       const now = Date.now();
       if (!force && now - lastFleetPersist < 1000) return;
       lastFleetPersist = now;
-      const fleetPayload = fleet.map(v => ({
-        id: v.id,
-        type: v.type,
-        capacity: v.capacity,
-        min_autonomy: v.min_autonomy,
-        occupied: Boolean(v.occupied),
-        request_id: v.request_id,
-        state: v.state || (v.occupied ? 'occupied' : (v.request_id ? 'assigned' : 'idle')),
-        route: v.route || [],
-        route_to_pickup: v.route_to_pickup || [],
-        route_to_dropoff: v.route_to_dropoff || [],
-        route_phase: v.route_phase || null,
-        route_index: v.route_index || 0,
-        current_speed_kph: v.current_speed_kph,
-        current_autonomy: v.current_autonomy != null
-          ? v.current_autonomy
-          : ((fleetStatic[v.id] || {}).initial_autonomy ?? (fleetStatic[v.id] || {}).autonomy_max ?? null),
-        consumption: v.consumption != null
-          ? v.consumption
-          : ((fleetStatic[v.id] || {}).base_consumption ?? null),
-        lon: v.lon,
-        lat: v.lat,
-        current: v.current,
-        target: v.target,
-        previous: v.previous,
-        progress: v.progress,
-        speed: v.speed
-      }));
+      const assignedByTaxi = buildAssignedByTaxi();
+      const fleetPayload = fleet.map(v => {
+        const resolvedReqId = v.request_id || assignedByTaxi.get(String(v.id)) || null;
+        return {
+          id: v.id,
+          type: v.type,
+          capacity: v.capacity,
+          min_autonomy: v.min_autonomy,
+          occupied: Boolean(v.occupied),
+          request_id: resolvedReqId,
+          state: v.state || (v.occupied ? 'occupied' : (resolvedReqId ? 'assigned' : 'idle')),
+          route: v.route || [],
+          route_to_pickup: v.route_to_pickup || [],
+          route_to_dropoff: v.route_to_dropoff || [],
+          route_phase: v.route_phase || null,
+          route_index: v.route_index || 0,
+          current_speed_kph: v.current_speed_kph,
+          current_autonomy: v.current_autonomy != null
+            ? v.current_autonomy
+            : ((fleetStatic[v.id] || {}).initial_autonomy ?? (fleetStatic[v.id] || {}).autonomy_max ?? null),
+          consumption: v.consumption != null
+            ? v.consumption
+            : ((fleetStatic[v.id] || {}).base_consumption ?? null),
+          lon: v.lon,
+          lat: v.lat,
+          current: v.current,
+          target: v.target,
+          previous: v.previous,
+          progress: v.progress,
+          speed: v.speed
+        };
+      });
       const payload = {
         timestamp: now,
         vehicles: fleetPayload
@@ -692,6 +737,118 @@
       }
     }
 
+    function attachRequestRoute(req) {
+      if (!req || !req.request_id) return;
+      if (Array.isArray(req.route_to_dropoff) && req.route_to_dropoff.length >= 2) return;
+      const routeInfo = computeRouteInfo(req.pickup, req.dropoff);
+      if (!routeInfo || !Array.isArray(routeInfo.path) || routeInfo.path.length < 2) return;
+      req.route_to_dropoff = routeInfo.path;
+      req.route_distance_km = routeInfo.distanceKm;
+      req.route_time_min = routeInfo.timeMin;
+      req.route_cost = routeInfo.cost;
+      req.route_algorithm = searchAlgorithm;
+      requestPaths[req.request_id] = {
+        request_id: req.request_id,
+        algorithm: searchAlgorithm,
+        pickup: req.pickup,
+        dropoff: req.dropoff,
+        path: routeInfo.path || [],
+        distance_km: routeInfo.distanceKm,
+        time_min: routeInfo.timeMin,
+        cost: routeInfo.cost,
+        computed_at: Date.now()
+      };
+      persistRequestPaths(true);
+    }
+
+    function ensurePickupRoute(taxi, req) {
+      if (!taxi || !req) return;
+      if (req.pickup_done) return;
+      const hasRoute = Array.isArray(taxi.route) && taxi.route.length >= 2;
+      if (hasRoute && taxi.route_phase === 'pickup') return;
+      const src = taxi.current;
+      const pickup = req.pickup;
+      if (!src || !nodeLookup[src] || !pickup || !nodeLookup[pickup]) return;
+      let path = null;
+      if (searchAlgorithm !== 'Nenhum') {
+        const info = computeRouteInfo(src, pickup);
+        path = info && info.path;
+      }
+      if (!Array.isArray(path) || path.length < 2) {
+        if (String(src) === String(pickup)) {
+          taxi.route = [];
+          taxi.route_phase = 'pickup';
+          taxi.route_done = true;
+          return;
+        }
+        path = [src, pickup];
+      }
+      taxi.route = path;
+      taxi.route_to_pickup = path;
+      taxi.route_phase = 'pickup';
+      taxi.route_index = 0;
+      taxi.target = path[1];
+      taxi.progress = 0;
+      taxi.route_done = false;
+      if (!taxi.state && !taxi.occupied) {
+        taxi.state = 'assigned';
+      }
+    }
+
+    function applyDropoffRoute(taxi, req) {
+      if (!taxi || !req) return;
+      const reqRoute = Array.isArray(req.route_to_dropoff) && req.route_to_dropoff.length >= 2
+        ? req.route_to_dropoff
+        : (Array.isArray(taxi.route_to_dropoff) && taxi.route_to_dropoff.length >= 2
+          ? taxi.route_to_dropoff
+          : null);
+      if (!reqRoute) return;
+      const pickupId = String(req.pickup);
+      if (!nodeLookup[pickupId]) return;
+      taxi.current = pickupId;
+      taxi.previous = null;
+      const startNode = nodeLookup[pickupId];
+      taxi.lon = startNode.lon;
+      taxi.lat = startNode.lat;
+      taxi.route = reqRoute;
+      taxi.route_to_dropoff = reqRoute;
+      taxi.route_phase = 'dropoff';
+      taxi.route_index = 0;
+      taxi.target = reqRoute[1];
+      taxi.progress = 0;
+      taxi.route_done = false;
+    }
+
+    function buildAssignedByTaxi() {
+      const map = new Map();
+      requests.forEach(req => {
+        const taxiId = req.assigned_to;
+        if (!taxiId || !req.request_id) return;
+        if (req.status !== 'assigned' && req.status !== 'ongoing') return;
+        map.set(String(taxiId), req.request_id);
+      });
+      return map;
+    }
+
+    function applyAssignedRequestsToFleet() {
+      if (!requests.length || !fleet.length) return;
+      const assignedByTaxi = buildAssignedByTaxi();
+      if (!assignedByTaxi.size) return;
+      fleet.forEach(taxi => {
+        const reqId = taxi.request_id || assignedByTaxi.get(String(taxi.id));
+        if (!reqId) return;
+        if (!taxi.request_id) {
+          taxi.request_id = reqId;
+        }
+        if (!taxi.state && !taxi.occupied) {
+          taxi.state = 'assigned';
+        }
+        const req = requestIndex[reqId] || requests.find(r => r.request_id === reqId);
+        if (taxi.state === 'refuel' || taxi.route_phase === 'refuel') return;
+        ensurePickupRoute(taxi, req);
+      });
+    }
+
     function createRequest() {
       if (activeRequestCount() >= maxActive) return;
       const available = requestCandidates.filter(item => !activeNodes.has(item.id));
@@ -715,6 +872,7 @@
       const requestId = `REQ-${String(requestCounter).padStart(4, '0')}`;
       const now = Date.now();
       const priority = Math.random() < (1 / 4) ? 'premium' : 'normal';
+      const eco = Math.random() < 0.25;
       const acceptDelay = acceptDelayMinMs + Math.random() * (acceptDelayMaxMs - acceptDelayMinMs);
       const acceptAfter = now + acceptDelay;
 
@@ -737,6 +895,7 @@
         pickup: pickup.id,
         dropoff: dropoff.id,
         priority: priority,
+        eco: eco,
         created_at: now,
         status: 'pending',
         accepted: false,
@@ -747,6 +906,7 @@
         completed_at: null,
         pickup_at: null
       };
+      attachRequestRoute(req);
       requests.push(req);
       requestIndex[requestId] = req;
       persistRequests(true);
@@ -1019,69 +1179,126 @@
       return current < minAutonomy;
     }
 
-    function pickNearestStation(taxi) {
+    function findStationByGreedy(taxi) {
       if (!Array.isArray(fuelStations) || !fuelStations.length) return null;
       const targetType = isElectricTaxi(taxi) ? 'charge' : 'fuel';
-      let candidates = fuelStations.filter(station => station && station.type === targetType);
-      if (!candidates.length) {
-        candidates = fuelStations.filter(station => station);
-      }
+      const candidates = fuelStations.filter(station => station && station.type === targetType);
       if (!candidates.length) return null;
-      const baseNode = taxi.current ? nodeLookup[taxi.current] : null;
-      const baseLat = taxi.lat != null ? taxi.lat : (baseNode ? baseNode.lat : null);
-      const baseLon = taxi.lon != null ? taxi.lon : (baseNode ? baseNode.lon : null);
-      if (baseLat == null || baseLon == null) {
-        return candidates[0];
-      }
-      let best = candidates[0];
-      let bestDist = Infinity;
+      const start = taxi.current;
+      if (!start || !nodeLookup[start]) return null;
+      const stationById = new Map();
+      const targetIds = new Set();
+      const stationCoords = [];
       candidates.forEach(station => {
-        const dist = distanceMeters(baseLat, baseLon, station.lat, station.lon);
-        if (dist < bestDist) {
-          bestDist = dist;
-          best = station;
+        const id = station && station.id != null ? String(station.id) : null;
+        if (!id) return;
+        stationById.set(id, station);
+        targetIds.add(id);
+        if (station.lat != null && station.lon != null) {
+          stationCoords.push([station.lat, station.lon]);
         }
       });
-      return best;
+      if (!targetIds.size) return null;
+      const startId = String(start);
+      if (targetIds.has(startId)) {
+        return { station: stationById.get(startId), path: [startId] };
+      }
+      const distanceCache = new Map();
+      function heuristic(nodeId) {
+        if (distanceCache.has(nodeId)) return distanceCache.get(nodeId);
+        const node = nodeLookup[nodeId];
+        if (!node) return Infinity;
+        let best = Infinity;
+        for (let i = 0; i < stationCoords.length; i++) {
+          const coord = stationCoords[i];
+          const dist = distanceMeters(node.lat, node.lon, coord[0], coord[1]);
+          if (dist < best) best = dist;
+        }
+        distanceCache.set(nodeId, best);
+        return best;
+      }
+      const open = [];
+      open.push({ node: startId, h: heuristic(startId) });
+      const visited = new Set();
+      const parents = new Map();
+      while (open.length) {
+        let bestIdx = 0;
+        for (let i = 1; i < open.length; i++) {
+          if (open[i].h < open[bestIdx].h) {
+            bestIdx = i;
+          }
+        }
+        const currentItem = open.splice(bestIdx, 1)[0];
+        const node = currentItem.node;
+        if (visited.has(node)) continue;
+        visited.add(node);
+        if (targetIds.has(node)) {
+          const path = [node];
+          let cur = node;
+          while (cur !== startId) {
+            cur = parents.get(cur);
+            if (cur == null) return { station: stationById.get(node), path: [] };
+            path.push(cur);
+          }
+          path.reverse();
+          return { station: stationById.get(node), path: path };
+        }
+        const neighbors = adjacency[node] || [];
+        for (let i = 0; i < neighbors.length; i++) {
+          const next = String(neighbors[i]);
+          if (visited.has(next)) continue;
+          if (!parents.has(next)) {
+            parents.set(next, node);
+          }
+          open.push({ node: next, h: heuristic(next) });
+        }
+      }
+      return null;
     }
 
     function ensureRefuelRoute(taxi) {
+      if (taxi.request_id || taxi.occupied || taxi.route_phase === 'pickup' || taxi.route_phase === 'dropoff') {
+        return;
+      }
       if (!belowMinAutonomy(taxi)) {
         if (taxi.state === 'refuel') taxi.state = null;
         if (taxi.route_phase === 'refuel') taxi.route_phase = null;
         taxi.refuel_target_id = null;
+        taxi.refuel_started_at = null;
+        taxi.waiting_for_route = false;
         return;
       }
-      const state = taxi.state || (taxi.occupied ? 'occupied' : (taxi.request_id ? 'assigned' : 'idle'));
-      if (state !== 'idle' && state !== 'refuel') return;
-      if (taxi.request_id || taxi.waiting_for_route) return;
-      const station = pickNearestStation(taxi);
-      if (!station) return;
-      const targetId = String(station.id);
+      if (taxi.refuel_started_at != null) {
+        taxi.state = 'refuel';
+        taxi.route_phase = 'refuel';
+        taxi.waiting_for_route = true;
+        return;
+      }
+      taxi.state = 'refuel';
+      taxi.route_phase = 'refuel';
+      taxi.waiting_for_route = false;
+      const found = findStationByGreedy(taxi);
+      if (!found || !found.station) return;
+      const targetId = String(found.station.id);
       const hasRoute = Array.isArray(taxi.route) && taxi.route.length >= 2;
       if (taxi.refuel_target_id === targetId && hasRoute && !taxi.route_done) {
         taxi.state = 'refuel';
         taxi.route_phase = 'refuel';
         return;
       }
-      const src = taxi.current;
-      if (!src || !nodeLookup[src]) return;
-      let path = null;
-      if (searchAlgorithm !== 'Nenhum') {
-        const info = computeRouteInfo(src, targetId);
-        path = info && info.path;
-      }
-      if (!Array.isArray(path) || path.length < 2) {
-        if (src === targetId) {
+      const path = Array.isArray(found.path) ? found.path : [];
+      if (path.length < 2) {
+        if (path.length === 1 && path[0] === targetId) {
           taxi.route = [];
           taxi.target = null;
           taxi.route_done = true;
           taxi.route_phase = 'refuel';
           taxi.refuel_target_id = targetId;
           taxi.state = 'refuel';
-          return;
+          taxi.refuel_started_at = Date.now();
+          taxi.waiting_for_route = true;
         }
-        path = [src, targetId];
+        return;
       }
       taxi.route = path;
       taxi.route_index = 0;
@@ -1090,6 +1307,51 @@
       taxi.route_done = false;
       taxi.refuel_target_id = targetId;
       taxi.state = 'refuel';
+    }
+
+    function findStationById(stationId) {
+      if (!Array.isArray(fuelStations) || !fuelStations.length) return null;
+      const key = String(stationId);
+      return fuelStations.find(station => station && String(station.id) === key) || null;
+    }
+
+    function handleRefuelArrival(taxi) {
+      const targetId = taxi.refuel_target_id || (Array.isArray(taxi.route) ? taxi.route[taxi.route.length - 1] : null);
+      if (!targetId) return;
+      const station = findStationById(targetId);
+      if (!station) return;
+      if (!hasArrivedAtNode(taxi, targetId)) return;
+      const refuelDurationMs = isElectricTaxi(taxi) ? 60000 : 10000;
+      if (taxi.refuel_started_at == null) {
+        taxi.refuel_started_at = Date.now();
+        taxi.waiting_for_route = true;
+        taxi.current_speed_kph = 0;
+        taxi.route = [];
+        taxi.target = null;
+        taxi.route_done = true;
+        taxi.route_phase = 'refuel';
+        taxi.state = 'refuel';
+        taxi.refuel_target_id = targetId;
+        return;
+      }
+      if (Date.now() - taxi.refuel_started_at < refuelDurationMs) {
+        taxi.waiting_for_route = true;
+        taxi.current_speed_kph = 0;
+        return;
+      }
+      const staticInfo = fleetStatic[taxi.id] || {};
+      const maxAutonomy = staticInfo.autonomy_max != null ? staticInfo.autonomy_max : taxi.current_autonomy;
+      if (maxAutonomy != null) {
+        taxi.current_autonomy = maxAutonomy;
+      }
+      taxi.refuel_started_at = null;
+      taxi.waiting_for_route = false;
+      taxi.state = null;
+      taxi.route_phase = null;
+      taxi.route_done = true;
+      taxi.route = [];
+      taxi.target = null;
+      taxi.refuel_target_id = null;
     }
 
     function advanceVehicle(vehicle, dt) {
@@ -1312,6 +1574,9 @@
       });
 
       fleet.forEach(taxi => {
+        if (taxi.state === 'refuel' || taxi.route_phase === 'refuel') {
+          return;
+        }
         if (!taxi.request_id) {
           if (belowMinAutonomy(taxi)) {
             return;
@@ -1320,7 +1585,7 @@
             const nodeId = activePickup[i];
             const node = nodeLookup[nodeId];
             if (!node) continue;
-            if (distanceMeters(taxi.lat, taxi.lon, node.lat, node.lon) <= pickupRadiusMeters) {
+            if (hasArrivedAtNode(taxi, nodeId)) {
               const reqId = requestState[nodeId].request_id;
               if (!reqId || !requestIndex[reqId]) break;
               taxi.request_id = reqId;
@@ -1345,12 +1610,43 @@
             taxi.occupied = false;
             return;
           }
+          if (!req.pickup_done) {
+            const pickupId = req.pickup;
+            const state = requestState[pickupId];
+            const node = nodeLookup[pickupId];
+            if (!node) return;
+            if (hasArrivedAtNode(taxi, pickupId)) {
+              if (state && state.active && state.request_id === req.request_id) {
+                state.active = false;
+                state.request_id = null;
+                state.type = null;
+                state.priority = null;
+                state.created_at = null;
+              }
+              activeNodes.delete(pickupId);
+              req.pickup_done = true;
+              req.pickup_at = req.pickup_at || Date.now();
+              taxi.occupied = true;
+              taxi.state = 'occupied';
+              applyDropoffRoute(taxi, req);
+              updateRequestStatus(req);
+              persistRequests(true);
+              persistFleet(false);
+            }
+            return;
+          }
+          if (!taxi.occupied) {
+            taxi.occupied = true;
+          }
+          if (taxi.route_phase !== 'dropoff' || !Array.isArray(taxi.route) || taxi.route.length < 2) {
+            applyDropoffRoute(taxi, req);
+          }
           const nodeId = req.dropoff;
           const state = requestState[nodeId];
           if (!state || !state.active || state.type !== 'drop off') return;
           const node = nodeLookup[nodeId];
           if (!node) return;
-          if (distanceMeters(taxi.lat, taxi.lon, node.lat, node.lon) <= pickupRadiusMeters) {
+          if (hasArrivedAtNode(taxi, nodeId)) {
             requestState[nodeId].active = false;
             requestState[nodeId].request_id = null;
             requestState[nodeId].type = null;
@@ -1359,9 +1655,16 @@
             activeNodes.delete(nodeId);
             taxi.request_id = null;
             taxi.occupied = false;
+            taxi.state = null;
+            taxi.route_phase = null;
+            taxi.route_done = true;
+            taxi.route = [];
+            taxi.target = null;
+            taxi.waiting_for_route = false;
             req.dropoff_done = true;
             updateRequestStatus(req);
             persistRequests(true);
+            ensureRefuelRoute(taxi);
           }
         }
       });
@@ -1381,6 +1684,7 @@
       processRequestAcceptances();
       fleet.forEach(v => ensureRefuelRoute(v));
       fleet.forEach(v => advanceVehicle(v, dt));
+      fleet.forEach(v => handleRefuelArrival(v));
       handleTaxiRequests();
       persistFleet(false);
       updateTaxiLayers();

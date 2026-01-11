@@ -28,6 +28,9 @@ from src.simulation.request_generator import (
 from src.simulation.traffic_simulation import start_traffic_writer
 from scripts.assignment_loop import assignment_loop_thread
 
+MIN_AUTONOMY_ELECTRIC = 40.0
+MIN_AUTONOMY_COMBUSTION = 35.0
+
 
 # =========================================================
 # GRAPH LOADING
@@ -124,6 +127,15 @@ def load_graph(graph_path: str):
     return nodes, edges, adjacency_directed, adjacency_undirected, center
 
 
+def _min_autonomy_for_type(vehicle_type: str) -> float | None:
+    vtype = (vehicle_type or "").lower()
+    if vtype.startswith("el"):
+        return MIN_AUTONOMY_ELECTRIC
+    if vtype.startswith("co"):
+        return MIN_AUTONOMY_COMBUSTION
+    return None
+
+
 def encode_icon(path: str) -> str:
     """Return a base64 data URL for the PNG icon."""
     with open(path, "rb") as f:
@@ -170,12 +182,12 @@ def main() -> None:
     total_fleet = max(1, len(fleet_data))
     taxi_count = st.sidebar.slider("Número de táxis", 1, total_fleet, min(20, total_fleet))
     speed_mult = st.sidebar.slider("Multiplicador de velocidade", 0.1, 3.0, 1.0)
-    consumption_mult = st.sidebar.slider("Multiplicador de consumo", 0.5, 3.0, 1.5)
+    consumption_mult = st.sidebar.slider("Multiplicador de consumo", 0.5, 3.0, 1.0)
     st.sidebar.markdown("### Atribuição automática")
     auto_assign = st.sidebar.checkbox("Ativar atribuição automática", True)
     algo_choice = st.sidebar.selectbox(
         "Estratégia de atribuição",
-        ["greedy"],
+        ["greedy", "astar"],
         index=0,
     )
     assign_speed = st.sidebar.slider("Velocidade média (km/h) para ETA", 10, 80, 30)
@@ -187,6 +199,28 @@ def main() -> None:
     expiry_seconds = st.sidebar.slider("Expiração (s)", 30, 900, 300)
     max_active = st.sidebar.slider("Máx. pedidos ativos", 2, 200, 40)
     running = st.sidebar.checkbox("Animar", True)
+
+    algo_changed = False
+    prev_assignment_algo = st.session_state.get("assignment_algo")
+    prev_route_algo = st.session_state.get("route_algo_choice")
+    if prev_assignment_algo is not None and prev_assignment_algo != algo_choice:
+        algo_changed = True
+    if prev_route_algo is not None and prev_route_algo != route_algo:
+        algo_changed = True
+    st.session_state.assignment_algo = algo_choice
+    st.session_state.route_algo_choice = route_algo
+    if algo_changed:
+        stop_event = st.session_state.get("assign_stop")
+        if stop_event:
+            stop_event.set()
+        thread = st.session_state.get("assign_thread")
+        if thread and thread.is_alive():
+            thread.join(timeout=0.2)
+        st.session_state.pop("assign_thread", None)
+        st.session_state.pop("assign_stop", None)
+        st.session_state.pop("vehicles", None)
+        st.session_state.pop("rng", None)
+        st.session_state.pop("simulation_initialized", None)
 
     graph_path = Path("data/filtered_graph.json")
     if not fleet_data:
@@ -207,6 +241,8 @@ def main() -> None:
             capacity = vdata.get("capacity")
             autonomy_max = vdata.get("autonomy_max")
             min_autonomy = vdata.get("min_autonomy")
+            if min_autonomy is None:
+                min_autonomy = _min_autonomy_for_type(vtype)
             initial_autonomy = vdata.get("initial_autonomy")
             if initial_autonomy is None:
                 initial_autonomy = vdata.get("autonomy_current")
@@ -382,6 +418,7 @@ def main() -> None:
     max_interval = min(max_interval, 60)
 
     # Local icons encoded as base64 + payload for the HTML
+    search_algorithm = "A*" if route_algo == "astar" else route_algo.upper()
     html_payload = {
         "nodes": node_payload,
         "edges": edge_payload,
@@ -392,6 +429,7 @@ def main() -> None:
         "speed": speed_mult,
         "consumption_mult": consumption_mult,
         "request_candidates": candidate_payload,
+        "search_algorithm": search_algorithm,
         "fleet_port": fleet_port,
         "requests_port": requests_port,
         "traffic_port": traffic_port,
@@ -505,6 +543,7 @@ def main() -> None:
             <tr>
               <th>ID</th>
               <th>Prioridade</th>
+              <th>Eco</th>
               <th>Estado</th>
               <th>Pickup</th>
               <th>Dropoff</th>
