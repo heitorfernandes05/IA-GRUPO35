@@ -32,11 +32,13 @@ def _load_fleet(path: Path) -> list[Taxi]:
     for v in vehicles:
         mapped.append(
             Taxi(
-                vehicle_id=v.get("vehicle_id"),
-                location_id=v.get("location_id"),
-                vehicle_type=v.get("vehicle_type", "desconhecido"),
+                vehicle_id=v.get("vehicle_id") or v.get("id"),
+                location_id=v.get("location_id") or v.get("current"),
+                vehicle_type=v.get("vehicle_type") or v.get("type", "desconhecido"),
                 capacity=v.get("capacity"),
-                autonomy_km=v.get("autonomy_max") or v.get("autonomy_current"),
+                autonomy_km=v.get("autonomy_max")
+                or v.get("autonomy_current")
+                or v.get("current_autonomy"),
                 occupied=v.get("occupied", False),
             )
         )

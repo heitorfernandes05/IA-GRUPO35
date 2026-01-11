@@ -15,11 +15,7 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from src.simulation.fleet.animate_fleet import (
-    VehicleState,
-    create_vehicle,
-    load_fleet,
-)
+from src.simulation.fleet.animate_fleet import choose_next, load_fleet
 from src.simulation.request_generator import (
     _build_request_candidates,
     _start_state_server,
@@ -136,6 +132,145 @@ def _min_autonomy_for_type(vehicle_type: str) -> float | None:
     return None
 
 
+def _resolve_vehicle_position(
+    vdata: dict,
+    adjacency: Dict[str, List[str]],
+    nodes: Dict[str, dict],
+    rng: random.Random,
+) -> tuple[str, str | None, str | None, float, float, float, float]:
+    current_raw = vdata.get("current") or vdata.get("location_id")
+    current = str(current_raw) if current_raw is not None else ""
+    if current not in nodes:
+        current = rng.choice(list(nodes.keys()))
+
+    previous = vdata.get("previous")
+    previous = str(previous) if previous is not None else None
+
+    target = vdata.get("target")
+    target = str(target) if target is not None else None
+    if target is not None and target not in nodes:
+        target = None
+
+    progress = vdata.get("progress")
+    try:
+        progress_val = float(progress) if progress is not None else None
+    except (TypeError, ValueError):
+        progress_val = None
+    if progress_val is None:
+        progress_val = rng.uniform(0.0, 0.4)
+    progress_val = max(0.0, min(1.0, progress_val))
+
+    speed = vdata.get("speed")
+    try:
+        speed_val = float(speed) if speed is not None else None
+    except (TypeError, ValueError):
+        speed_val = None
+    if speed_val is None:
+        speed_val = rng.uniform(0.2, 0.6)
+    speed_val = max(0.0, min(1.0, speed_val))
+
+    if target is None:
+        target = choose_next(current, previous, adjacency, rng)
+
+    lon = vdata.get("lon")
+    lat = vdata.get("lat")
+    try:
+        lon_val = float(lon) if lon is not None else None
+        lat_val = float(lat) if lat is not None else None
+    except (TypeError, ValueError):
+        lon_val = None
+        lat_val = None
+    if lon_val is None or lat_val is None:
+        base = nodes[current]
+        lon_val = float(base["lon"])
+        lat_val = float(base["lat"])
+        if target and target in nodes:
+            dst = nodes[target]
+            lon_val += (float(dst["lon"]) - lon_val) * progress_val
+            lat_val += (float(dst["lat"]) - lat_val) * progress_val
+
+    return current, target, previous, progress_val, speed_val, lon_val, lat_val
+
+
+def _build_vehicle_payload(
+    vdata: dict,
+    adjacency: Dict[str, List[str]],
+    nodes: Dict[str, dict],
+    rng: random.Random,
+) -> dict:
+    vid_raw = vdata.get("id") or vdata.get("vehicle_id")
+    vid = str(vid_raw) if vid_raw is not None else ""
+    vtype = vdata.get("type") or vdata.get("vehicle_type", "unknown")
+    capacity = vdata.get("capacity")
+    autonomy_max = vdata.get("autonomy_max")
+    min_autonomy = vdata.get("min_autonomy")
+    if min_autonomy is None:
+        min_autonomy = _min_autonomy_for_type(vtype)
+    initial_autonomy = vdata.get("initial_autonomy")
+    if initial_autonomy is None:
+        initial_autonomy = vdata.get("autonomy_current") or vdata.get("current_autonomy")
+    base_consumption = vdata.get("base_consumption")
+    consumption_cost = vdata.get("consumption_cost", vdata.get("cost_per_km"))
+    current, target, previous, progress, speed, lon, lat = _resolve_vehicle_position(
+        vdata, adjacency, nodes, rng
+    )
+    occupied = bool(vdata.get("occupied", False))
+    request_id = vdata.get("request_id")
+    state = vdata.get("state")
+    if not state:
+        if occupied:
+            state = "occupied"
+        elif request_id:
+            state = "assigned"
+        else:
+            state = "idle"
+    route = vdata.get("route") or []
+    route_to_pickup = vdata.get("route_to_pickup") or []
+    route_to_dropoff = vdata.get("route_to_dropoff") or []
+    route_phase = vdata.get("route_phase")
+    route_index = vdata.get("route_index")
+    try:
+        route_index_val = int(route_index) if route_index is not None else 0
+    except (TypeError, ValueError):
+        route_index_val = 0
+    current_speed_kph = vdata.get("current_speed_kph")
+    current_autonomy = vdata.get("current_autonomy")
+    if current_autonomy is None:
+        current_autonomy = initial_autonomy
+    consumption = vdata.get("consumption")
+    if consumption is None:
+        consumption = base_consumption
+
+    return {
+        "id": vid,
+        "type": vtype,
+        "capacity": capacity,
+        "autonomy_max": autonomy_max,
+        "min_autonomy": min_autonomy,
+        "initial_autonomy": initial_autonomy,
+        "base_consumption": base_consumption,
+        "consumption_cost": consumption_cost,
+        "occupied": occupied,
+        "request_id": request_id,
+        "state": state,
+        "route": route,
+        "route_to_pickup": route_to_pickup,
+        "route_to_dropoff": route_to_dropoff,
+        "route_phase": route_phase,
+        "route_index": route_index_val,
+        "current_speed_kph": current_speed_kph,
+        "current_autonomy": current_autonomy,
+        "consumption": consumption,
+        "lon": lon,
+        "lat": lat,
+        "current": current,
+        "target": target,
+        "previous": previous,
+        "progress": progress,
+        "speed": speed,
+    }
+
+
 def encode_icon(path: str) -> str:
     """Return a base64 data URL for the PNG icon."""
     with open(path, "rb") as f:
@@ -202,16 +337,10 @@ def main() -> None:
     max_active = st.sidebar.slider("Máx. pedidos ativos", 2, 200, 40)
     running = st.sidebar.checkbox("Animar", True)
 
-    algo_changed = False
     prev_assignment_algo = st.session_state.get("assignment_algo")
-    prev_route_algo = st.session_state.get("route_algo_choice")
-    if prev_assignment_algo is not None and prev_assignment_algo != algo_choice:
-        algo_changed = True
-    if prev_route_algo is not None and prev_route_algo != route_algo:
-        algo_changed = True
     st.session_state.assignment_algo = algo_choice
     st.session_state.route_algo_choice = route_algo
-    if algo_changed:
+    if prev_assignment_algo is not None and prev_assignment_algo != algo_choice:
         stop_event = st.session_state.get("assign_stop")
         if stop_event:
             stop_event.set()
@@ -234,43 +363,15 @@ def main() -> None:
     # Initialise vehicles once
     if "vehicles" not in st.session_state:
         rng = random.Random(42)
-        vehicles: List[VehicleState] = []
+        vehicles: List[dict] = []
 
         for vdata in fleet_data:
-            vid = str(vdata.get("vehicle_id"))
-            start = str(vdata.get("location_id"))
-            vtype = vdata.get("vehicle_type", "unknown")
-            capacity = vdata.get("capacity")
-            autonomy_max = vdata.get("autonomy_max")
-            min_autonomy = vdata.get("min_autonomy")
-            if min_autonomy is None:
-                min_autonomy = _min_autonomy_for_type(vtype)
-            initial_autonomy = vdata.get("initial_autonomy")
-            if initial_autonomy is None:
-                initial_autonomy = vdata.get("autonomy_current")
-            base_consumption = vdata.get("base_consumption")
-            consumption_cost = vdata.get("consumption_cost", vdata.get("cost_per_km"))
-            vehicles.append(
-                create_vehicle(
-                    vid,
-                    start,
-                    vtype,
-                    capacity,
-                    autonomy_max,
-                    min_autonomy,
-                    initial_autonomy,
-                    base_consumption,
-                    consumption_cost,
-                    adjacency,
-                    nodes,
-                    rng,
-                )
-            )
+            vehicles.append(_build_vehicle_payload(vdata, adjacency, nodes, rng))
 
         st.session_state.vehicles = vehicles
         st.session_state.rng = rng
 
-    vehicles: List[VehicleState] = st.session_state.vehicles
+    vehicles: List[dict] = st.session_state.vehicles
     rng: random.Random = st.session_state.rng  # noqa: F841
 
     # Start/stop assignment thread
@@ -350,29 +451,7 @@ def main() -> None:
     adjacency_payload = adjacency
 
     vehicle_source = vehicles[:taxi_count]
-
-    vehicle_payload = [
-        {
-            "id": v.vehicle_id,
-            "type": v.vehicle_type,
-            "capacity": v.capacity,
-            "autonomy_max": v.autonomy_max,
-            "min_autonomy": v.min_autonomy,
-            "initial_autonomy": v.initial_autonomy,
-            "base_consumption": v.base_consumption,
-            "consumption_cost": v.consumption_cost,
-            "occupied": False,
-            "request_id": None,
-            "current": v.current,
-            "target": v.target,
-            "previous": v.previous,
-            "progress": v.progress,
-            "speed": v.speed,
-            "lon": v.lon,
-            "lat": v.lat,
-        }
-        for v in vehicle_source
-    ]
+    vehicle_payload = vehicle_source
 
     # Seed fleet state file with current selection so the assignment loop/JS sync use the same count.
     fleet_state_path = Path("data/fleet_state.json")

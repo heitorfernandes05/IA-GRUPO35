@@ -3,34 +3,65 @@ from __future__ import annotations
 
 import json
 import random
-from dataclasses import dataclass
 from pathlib import Path
-from typing import List
+from typing import Dict, List, Tuple
 
 MIN_AUTONOMY_ELECTRIC = 40.0
 MIN_AUTONOMY_COMBUSTION = 35.0
+DEFAULT_SPEED_KPH = 30.0
 
 
-@dataclass
-class Vehicle:
-    vehicle_id: str
-    vehicle_type: str  # elétrico or combustão
-    capacity: int
-    autonomy_max: float
-    min_autonomy: float
-    initial_autonomy: float
-    base_consumption: float
-    consumption_cost: float
-    location_id: str
-
-
-def load_graph(graph_path: Path):
+def load_graph(graph_path: Path) -> Tuple[Dict[str, dict], Dict[str, List[str]], Dict[str, float]]:
     data = json.loads(graph_path.read_text())
-    nodes = {node["id"]: node for node in data["nodes"]}
-    return nodes
+    nodes = {str(node["id"]): node for node in data["nodes"]}
+    edges = data.get("edges", [])
+    adjacency: Dict[str, List[str]] = {nid: [] for nid in nodes}
+    edge_speed: Dict[str, float] = {}
+    for edge in edges:
+        src = str(edge.get("source"))
+        tgt = str(edge.get("target"))
+        if src not in adjacency:
+            adjacency[src] = []
+        adjacency[src].append(tgt)
+        speed = edge.get("speed_kph") or edge.get("speed")
+        try:
+            speed_val = float(speed)
+            if speed_val <= 0:
+                speed_val = DEFAULT_SPEED_KPH
+        except (TypeError, ValueError):
+            speed_val = DEFAULT_SPEED_KPH
+        edge_speed[f"{src}->{tgt}"] = speed_val
+    return nodes, adjacency, edge_speed
 
 
-def generate_fleet(nodes: dict, count: int = 10) -> List[Vehicle]:
+def _seed_motion_state(
+    start: str,
+    adjacency: Dict[str, List[str]],
+    nodes: Dict[str, dict],
+    rng: random.Random,
+) -> tuple[str | None, float, float, float, float]:
+    neighbors = adjacency.get(start, [])
+    target = None
+    if neighbors:
+        target = rng.choice(neighbors)
+    progress = rng.uniform(0.0, 0.4)
+    speed = rng.uniform(0.2, 0.6)
+    base = nodes[start]
+    lon = float(base["lon"])
+    lat = float(base["lat"])
+    if target and target in nodes:
+        dst = nodes[target]
+        lon += (float(dst["lon"]) - lon) * progress
+        lat += (float(dst["lat"]) - lat) * progress
+    return target, progress, speed, lon, lat
+
+
+def generate_fleet(
+    nodes: Dict[str, dict],
+    adjacency: Dict[str, List[str]],
+    edge_speed: Dict[str, float],
+    count: int = 10,
+) -> List[dict]:
     node_ids = list(nodes.keys())
     fleet = []
     rng = random.Random(42)
@@ -61,18 +92,43 @@ def generate_fleet(nodes: dict, count: int = 10) -> List[Vehicle]:
             initial_autonomy = rng.uniform(min_autonomy + 0.1 * (autonomy_max - min_autonomy), min_autonomy + 0.9 * (autonomy_max - min_autonomy))
         else:
             initial_autonomy = rng.uniform(min_autonomy, autonomy_max)
+        target, progress, speed, lon, lat = _seed_motion_state(
+            node_id, adjacency, nodes, rng
+        )
+        speed_factor = 0.8 + max(0.0, min(1.0, speed)) * 0.6
+        edge_key = f"{node_id}->{target}" if target else None
+        edge_kph = edge_speed.get(edge_key, DEFAULT_SPEED_KPH) if edge_key else None
+        current_speed_kph = edge_kph * speed_factor if edge_kph is not None else None
+        vehicle_id = f"TX-{i:02d}"
         fleet.append(
-            Vehicle(
-                vehicle_id=f"TX-{i:02d}",
-                vehicle_type=vehicle_type,
-                capacity=capacity,
-                autonomy_max=autonomy_max,
-                min_autonomy=min_autonomy,
-                initial_autonomy=initial_autonomy,
-                base_consumption=base_consumption,
-                consumption_cost=consumption_cost,
-                location_id=node_id,
-            )
+            {
+                "id": vehicle_id,
+                "type": vehicle_type,
+                "capacity": capacity,
+                "autonomy_max": autonomy_max,
+                "min_autonomy": min_autonomy,
+                "initial_autonomy": initial_autonomy,
+                "base_consumption": base_consumption,
+                "consumption_cost": consumption_cost,
+                "occupied": False,
+                "request_id": None,
+                "state": "idle",
+                "route": [],
+                "route_to_pickup": [],
+                "route_to_dropoff": [],
+                "route_phase": None,
+                "route_index": 0,
+                "current_speed_kph": current_speed_kph,
+                "current_autonomy": initial_autonomy,
+                "consumption": base_consumption,
+                "lon": lon,
+                "lat": lat,
+                "current": node_id,
+                "target": target,
+                "previous": None,
+                "progress": progress,
+                "speed": speed,
+            }
         )
     return fleet
 
@@ -86,12 +142,12 @@ def main():
     parser.add_argument("--count", type=int, default=20)
     args = parser.parse_args()
 
-    nodes = load_graph(args.graph)
-    fleet = generate_fleet(nodes, args.count)
+    nodes, adjacency, edge_speed = load_graph(args.graph)
+    fleet = generate_fleet(nodes, adjacency, edge_speed, args.count)
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(
-        json.dumps([vehicle.__dict__ for vehicle in fleet], indent=2, ensure_ascii=False)
+        json.dumps({"vehicles": fleet}, indent=2, ensure_ascii=False)
     )
     print(f"Generated {len(fleet)} vehicles at {args.output}")
 
