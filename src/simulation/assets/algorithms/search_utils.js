@@ -77,12 +77,47 @@
       }
     }
 
+    let localSpeedCache = new Map();
+    let localSpeedCacheVersion = -1;
+
+    function localTrafficSpeed(nodeId, fallbackSpeed) {
+      const version = (typeof trafficVersion === 'number') ? trafficVersion : -1;
+      if (localSpeedCacheVersion !== version) {
+        localSpeedCache = new Map();
+        localSpeedCacheVersion = version;
+      }
+      const key = String(nodeId);
+      if (localSpeedCache.has(key)) return localSpeedCache.get(key);
+      const neighbors = adjacency[key] || [];
+      if (!neighbors.length) {
+        localSpeedCache.set(key, fallbackSpeed);
+        return fallbackSpeed;
+      }
+      let total = 0;
+      let count = 0;
+      for (let i = 0; i < neighbors.length; i++) {
+        const next = neighbors[i];
+        const edgeKey = `${key}->${next}`;
+        const speed = edgeSpeed[edgeKey] || fallbackSpeed;
+        total += speed;
+        count += 1;
+      }
+      const avg = count ? total / count : fallbackSpeed;
+      localSpeedCache.set(key, avg);
+      return avg;
+    }
+
     function heuristicCost(current, goal, costPerKm) {
       const src = nodeLookup[current];
       const dst = nodeLookup[goal];
       if (!src || !dst) return 0;
       const distKm = haversineKm(src.lat, src.lon, dst.lat, dst.lon);
-      const timeMin = (distKm / 50.0) * 60;
+      const fallbackSpeed = (typeof defaultSpeedKph === 'number' && defaultSpeedKph > 0)
+        ? defaultSpeedKph
+        : 50.0;
+      const localSpeed = localTrafficSpeed(current, fallbackSpeed);
+      const speedKph = Math.max(5, localSpeed);
+      const timeMin = (distKm / speedKph) * 60;
       const money = distKm * costPerKm;
       return timeMin + money;
     }

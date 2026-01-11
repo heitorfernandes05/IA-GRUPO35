@@ -26,7 +26,7 @@
     let consumptionMult = Number(payload.consumption_mult) || 1.0;
     const assignmentAlgorithm = payload.assignment_algorithm || 'greedy';
     const assignmentAlgorithms = payload.assignment_algorithms || ['greedy', 'astar'];
-    const routeAlgorithms = payload.route_algorithms || ['A*', 'BFS', 'DFS'];
+    const routeAlgorithms = payload.route_algorithms || ['A*', 'BFS', 'DFS', 'GREEDY'];
     const fleetStatic = {};
     fleet.forEach(v => {
       fleetStatic[v.id] = {
@@ -115,6 +115,8 @@
           path = bfsPath(pickup, dropoff);
         } else if (searchAlgorithm === 'DFS') {
           path = dfsPath(pickup, dropoff);
+        } else if (searchAlgorithm === 'GREEDY') {
+          path = greedyPath(pickup, dropoff, costPerKm);
         } else {
           path = astarPath(pickup, dropoff, costPerKm);
         }
@@ -133,12 +135,21 @@
 
     function computePickupRouteInfo(start, pickup) {
       const costPerKm = averageCostPerKm();
-      const cacheKey = `pickup:${start}->${pickup}`;
+      const cacheKey = `pickup:${searchAlgorithm}:${start}->${pickup}`;
       const cached = routeCache.get(cacheKey);
-      const shouldRepath = !cached || cached.trafficVersion !== trafficVersion;
+      const shouldRepath = !cached
+        || (searchAlgorithm === 'A*' && cached.trafficVersion !== trafficVersion);
       let path = cached ? cached.path : [];
       if (shouldRepath) {
-        path = astarPath(start, pickup, costPerKm);
+        if (searchAlgorithm === 'BFS') {
+          path = bfsPath(start, pickup);
+        } else if (searchAlgorithm === 'DFS') {
+          path = dfsPath(start, pickup);
+        } else if (searchAlgorithm === 'GREEDY') {
+          path = greedyPath(start, pickup, costPerKm);
+        } else {
+          path = astarPath(start, pickup, costPerKm);
+        }
       }
       const info = {
         path: path,
@@ -179,6 +190,7 @@
           const req = info.object.request_id ? requestIndex[info.object.request_id] : null;
           const status = req ? req.status : 'pending';
           const priority = req && req.priority ? req.priority : 'normal';
+          const passengers = req && req.passengers != null ? req.passengers : '—';
           let elapsedMs = null;
           if (req) {
             if (status === 'ongoing') {
@@ -191,6 +203,7 @@
           return {
             html: `<b>Pedido:</b> ${info.object.request_id}<br>` +
               `<b>Prioridade:</b> ${priority}<br>` +
+              `<b>Passageiros:</b> ${passengers}<br>` +
               `<b>Estado:</b> ${status}<br>` +
               `<b>Tempo:</b> ${elapsed}<br>` +
               `<b>Pickup:</b> ${pickup}<br>` +
@@ -313,6 +326,7 @@
           `<td>${row.id}</td>` +
           `<td>${row.priority}</td>` +
           `<td>${row.eco}</td>` +
+          `<td>${row.passengers}</td>` +
           `<td>${row.status}</td>` +
           `<td>${row.pickup}</td>` +
           `<td>${row.dropoff}</td>` +
@@ -346,6 +360,7 @@
             id: req.request_id || '—',
             priority: req.priority || 'normal',
             eco: req.eco ? 'sim' : 'nao',
+            passengers: req.passengers != null ? req.passengers : 1,
             status: req.status || 'pending',
             pickup: pickupLabel,
             dropoff: dropoffLabel,
@@ -578,6 +593,7 @@
           requestIndex = {};
           requests.forEach(r => {
             if (r.eco == null) r.eco = false;
+            if (r.passengers == null) r.passengers = 1;
             if (!r.assignment_algorithm) r.assignment_algorithm = assignmentAlgorithm;
             if (!r.route_algorithm) r.route_algorithm = searchAlgorithm;
             requestIndex[r.request_id] = r;
@@ -1257,6 +1273,7 @@
       const now = Date.now();
       const priority = Math.random() < (1 / 4) ? 'premium' : 'normal';
       const eco = Math.random() < 0.25;
+      const passengers = 1 + Math.floor(Math.random() * 8);
       const acceptDelay = acceptDelayMinMs + Math.random() * (acceptDelayMaxMs - acceptDelayMinMs);
       const acceptAfter = now + acceptDelay;
 
@@ -1280,6 +1297,7 @@
         dropoff: dropoff.id,
         priority: priority,
         eco: eco,
+        passengers: passengers,
         assignment_algorithm: assignmentAlgorithm,
         route_algorithm: searchAlgorithm,
         created_at: now,
@@ -1912,48 +1930,6 @@
       return 2 * r * Math.asin(Math.sqrt(a));
     }
 
-    function routeReadyForRequest(reqId) {
-      return searchAlgorithm === 'Nenhum' || Boolean(requestPaths[reqId]);
-    }
-
-    function holdTaxiForRoute(taxi, nodeId, reqId) {
-      taxi.waiting_for_route = true;
-      taxi.waiting_request_id = reqId;
-      taxi.waiting_pickup_id = nodeId;
-      taxi.request_id = reqId;
-      taxi.state = 'occupied';
-      taxi.current = nodeId;
-      taxi.previous = null;
-      taxi.target = null;
-      taxi.progress = 0;
-      const node = nodeLookup[nodeId];
-      if (node) {
-        taxi.lon = node.lon;
-        taxi.lat = node.lat;
-      }
-    }
-
-    function finalizePickup(taxi, nodeId, reqId) {
-      const req = requestIndex[reqId];
-      if (!req) return;
-      taxi.waiting_for_route = false;
-      taxi.waiting_request_id = null;
-      taxi.waiting_pickup_id = null;
-      taxi.request_id = reqId;
-      taxi.state = 'occupied';
-      requestState[nodeId].active = false;
-      requestState[nodeId].request_id = null;
-      requestState[nodeId].type = null;
-      requestState[nodeId].priority = null;
-      requestState[nodeId].created_at = null;
-      activeNodes.delete(nodeId);
-      req.pickup_done = true;
-      req.pickup_at = req.pickup_at || Date.now();
-      ensureRequestAssignment(req, taxi);
-      updateRequestStatus(req);
-      persistRequests(true);
-    }
-
     function ensureRequestAssignment(req, taxi) {
       if (!req || !taxi) return;
       if (!req.assigned_to && taxi.id) {
@@ -2004,7 +1980,15 @@
             if (!node) continue;
             if (hasArrivedAtNode(taxi, nodeId)) {
               const reqId = requestState[nodeId].request_id;
-              if (!reqId || !requestIndex[reqId]) break;
+              const req = reqId ? requestIndex[reqId] : null;
+              if (!req) break;
+              const passengers = req.passengers != null ? req.passengers : 1;
+              if (taxi.capacity != null && passengers > taxi.capacity) {
+                continue;
+              }
+              if (req.eco && !isElectricTaxi(taxi)) {
+                continue;
+              }
               taxi.request_id = reqId;
               taxi.state = 'occupied';
               requestState[nodeId].active = false;

@@ -258,10 +258,6 @@ def _start_state_server(output_path: str, endpoint: str, start_port: int = 8766)
     raise RuntimeError("Não foi possível iniciar o servidor de pedidos.")
 
 
-def _start_request_server(output_path: str, start_port: int = 8766) -> int:
-    return _start_state_server(output_path, "/requests", start_port)
-
-
 def write_request_candidates(
     output_path: str,
     candidates: Dict[str, Dict[str, str]],
