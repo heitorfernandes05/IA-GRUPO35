@@ -18,6 +18,7 @@ from src.greedy_assignment import (
     greedy_assign_requests,
     load_traffic_speeds,
 )
+<<<<<<< HEAD
 from src.hill_climbing_assignment import hill_climb_assign_requests
 from src.simulated_annealing_assignment import simulated_annealing_assign_requests
 from src.informed_assignment import informed_assign_requests
@@ -25,6 +26,8 @@ from src import astar as astar_mod
 from src import bfs as bfs_mod
 from src import dfs as dfs_mod
 from src.simulated_annealing_assignment import simulated_annealing_assign_requests
+=======
+>>>>>>> bc07117 (Pedidos)
 
 
 def _load_graph(path: Path) -> tuple[Dict[str, dict], Iterable[dict], nx.DiGraph]:
@@ -254,6 +257,7 @@ def assignment_loop_thread(
         try:
             speeds = load_traffic_speeds("data/traffic_state.json")
             graph = apply_traffic_to_graph(build_directed_graph(nodes, edges), speeds)
+<<<<<<< HEAD
             if algorithm in {"hill_climbing", "simulated_annealing"}:
                 fleet = _load_fleet(fleet_state)
                 requests, active_nodes = _load_requests(requests_state)
@@ -325,6 +329,9 @@ def assignment_loop_thread(
                         )
             else:
                 run_assignment_once(nodes, graph, fleet_state, requests_state, avg_speed_kph)
+=======
+            run_assignment_once(nodes, graph, fleet_state, requests_state, avg_speed_kph)
+>>>>>>> bc07117 (Pedidos)
         except Exception:
             # ignore and keep trying
             pass
