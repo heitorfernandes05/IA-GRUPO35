@@ -29,40 +29,6 @@ Este projeto tem como objetivo o desenvolvimento de algoritmos de procura aplica
 
 ---
 
-## 🗂️ Estrutura do Projeto
-
-```bash
-IA-GRUPOX/
-├── README.md
-├── requirements.txt
-├── data/
-│   ├── map_data.json
-│   ├── vehicles.csv
-│   └── requests.csv
-├── src/
-│   ├── problem_formulation.py
-│   ├── graph_builder.py
-│   ├── entities.py
-│   ├── cost_functions.py
-│   ├── uninformed_search.py
-│   ├── heuristics.py
-│   ├── evaluation.py
-│   ├── main.py
-│   └── simulation/
-│       ├── request_generator.py
-│       ├── energy_manager.py
-│       ├── traffic_simulation.py
-│       └── visualization.py
-├── docs/
-│   ├── problem_formulation.md
-│   ├── references_summary.md
-│   └── design_diagram.png
-└── results/
-    ├── metrics.csv
-    ├── comparison_plots.png
-    └── summary_report.md
-```
----
 
 ## ⚙️ Instalação e Configuração
 
@@ -74,23 +40,11 @@ pip install -r requirements.txt
 ---
 
 ## 🚀 Execução do Projeto
-### 1. Executar o ficheiro principal
+### 1. Executar a simulação
 ```bash
-python src/main.py
+streamlit run src/simulation/live_dashboard.py         
 ```
 <br>
-
-### 2. Os resultados e métricas geradas serão guardados na pasta
-```bash
-results/
-```
-<br>
-
-### 3. As visualizações de rotas, consumo e desempenho podem ser consultadas em
-```bash
-src/simulation/visualization.py
-```
-
 ---
 
 ## 📊 Métricas de Avaliação
@@ -108,13 +62,7 @@ src/simulation/visualization.py
 - **Não informadas**
     - Breadth-First Search (BFS)
     - Depth-First Search (DFS)
-    - Uniform Cost Search
 
 - **Informadas**
     - Greedy Search
     - A* Search
-
-- **Heurísticas**
-    - Distância euclidiana ou Manhattan
-    - Penalização por baixa autonomia
-    - Preferência ambiental
