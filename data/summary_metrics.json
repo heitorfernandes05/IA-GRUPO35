@@ -1,15 +1,15 @@
 {
-  "timestamp": 1768161748224,
+  "timestamp": 1768306490349,
   "summaries": [
     {
       "assignment": "greedy",
       "route": "A*",
-      "completed": 6,
-      "expired": 0,
-      "pickup_sec_total": 690.9979999999999,
-      "trip_time_min_total": 18.234383333333334,
-      "deadhead_km_total": 5.320970663658441,
-      "cost_total": 4.376702850858532,
+      "completed": 7,
+      "expired": 4,
+      "pickup_sec_total": 795.7379999999999,
+      "trip_time_min_total": 21.212416666666666,
+      "deadhead_km_total": 6.95116328726826,
+      "cost_total": 4.899486070188058,
       "co2_total": 2.4530428203416585
     },
     {
@@ -27,6 +27,17 @@
       "assignment": "greedy",
       "route": "DFS",
       "completed": 0,
+      "expired": 23,
+      "pickup_sec_total": 0,
+      "trip_time_min_total": 0,
+      "deadhead_km_total": 0,
+      "cost_total": 0,
+      "co2_total": 0
+    },
+    {
+      "assignment": "greedy",
+      "route": "GREEDY",
+      "completed": 0,
       "expired": 0,
       "pickup_sec_total": 0,
       "trip_time_min_total": 0,
@@ -59,6 +70,17 @@
     {
       "assignment": "astar",
       "route": "DFS",
+      "completed": 0,
+      "expired": 0,
+      "pickup_sec_total": 0,
+      "trip_time_min_total": 0,
+      "deadhead_km_total": 0,
+      "cost_total": 0,
+      "co2_total": 0
+    },
+    {
+      "assignment": "astar",
+      "route": "GREEDY",
       "completed": 0,
       "expired": 0,
       "pickup_sec_total": 0,
